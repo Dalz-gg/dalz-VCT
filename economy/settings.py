@@ -38,6 +38,7 @@ SETTINGS: dict[str, Setting] = {
     "achievement_review_channel": Setting("実績の画像承認リクエストの送り先", "channel", 1485860923616002128),
     "art_channel": Setting("お絵描きチャンネル（実績「artist」）", "channel", 1492347651218215105),
     "ramen_channel": Setting("ラーメンチャンネル（実績「ramen」）", "channel", 1492472697597333687),
+    "prediction_channel": Setting("予想の投稿先", "channel"),  # VCT FAN の試合の予想を自動で投稿する
     # --- カテゴリ ---
     "valo_vc_category": Setting("VALORANT募集のVCを作るカテゴリ", "category", 1531824727436431459),
     "game_vc_category": Setting("ゲーム募集の専用VCを作るカテゴリ", "category", 1531824727436431459),

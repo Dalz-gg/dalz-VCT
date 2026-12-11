@@ -2,6 +2,7 @@
 import datetime
 from dataclasses import dataclass
 
+from economy import predictions
 from economy.db import EQUIP_COLUMNS, RANKING_COLUMNS, EconomyDB, LevelUp, calculate_level_from_xp
 
 
@@ -104,8 +105,13 @@ ACHIEVEMENTS = [
     A("collect_15", "大コレクター", "アイテムを15個所持する", "economy", "owned_items", 15, HUGE),
     A("dress_up", "フルカスタム", "背景・フォント・称号・カラーをすべて装備する", "economy", "equipped_kinds", 4, LARGE),
     A("rich", "お金持ち", "10,000 DP を所持する", "economy", "dp", 10000, HUGE),
-    A("predict_1", "はじめての予想", "予想にベットする", "economy", "prediction_bets", 1, MEDIUM),
-    A("predict_win_5", "予言者", "予想を5回的中させる", "economy", "prediction_wins", 5, HUGE, reward_title="予言者"),
+    # 予想（cogs/predict.py。チームを選ぶだけでも参加・的中になる）
+    A("predict_1", "はじめての予想", "試合の予想に参加する", "economy", "prediction_picks", 1, MEDIUM),
+    A("predict_hit_1", "初的中", "予想をはじめて的中させる", "economy", "prediction_correct", 1, MEDIUM),
+    A("predict_streak_3", "三連的中", "予想を3回連続で的中させる", "economy", "prediction_best_streak", 3, LARGE),
+    A("predict_win_5", "予想上手", "予想を5回的中させる", "economy", "prediction_correct", 5, LARGE),
+    A("predict_streak_5", "未来が見える", "予想を5回連続で的中させる", "economy", "prediction_best_streak", 5, HUGE),
+    A("predict_win_10", "予言者", "予想を10回的中させる", "economy", "prediction_correct", 10, HUGE, reward_title="予言者"),
     # --- ランキング ---
     A("rank_lv_10", "トップランナー", "レベルランキングでTOP10に入る", "ranking", "rank:xp", 10, LARGE),
     A("rank_lv_3", "表彰台", "レベルランキングでTOP3に入る", "ranking", "rank:xp", 3, HUGE, reward_title="表彰台"),
@@ -142,6 +148,7 @@ async def collect_metrics(member) -> dict:
     stats = await EconomyDB.get_member(gid, uid)
     unlocked = await EconomyDB.get_unlocked(gid, uid)
     owned = await EconomyDB.owned_item_ids(gid, uid)
+    pstats = await predictions.user_stats(gid, uid)
     metrics = {
         "messages": stats["messages"],
         "reactions": stats["reactions"],
@@ -155,8 +162,9 @@ async def collect_metrics(member) -> dict:
         "equipped_kinds": sum(1 for col in EQUIP_COLUMNS.values() if stats.get(col)),
         "dp": stats["dp"],
         "dp_777": int(stats["dp"] == 777),
-        "prediction_bets": await EconomyDB.count_ledger(gid, uid, "prediction_bet"),
-        "prediction_wins": await EconomyDB.count_ledger(gid, uid, "prediction_payout"),
+        "prediction_picks": await predictions.count_picks(gid, uid),
+        "prediction_correct": pstats["correct"],
+        "prediction_best_streak": pstats["best_streak"],
         "bio": int(bool(stats["bio"])),
         "intro": int(bool((await EconomyDB.get_intro(gid, uid) or {}).get("post_message_id"))),
         "member_days": 0,

@@ -117,6 +117,39 @@ CREATE TABLE IF NOT EXISTS bot_settings (
     value TEXT NOT NULL,      -- チャンネル・ロール・カテゴリ・ユーザーのID
     PRIMARY KEY (guild_id, key)
 );
+-- 試合ごとの予想（economy/predictions.py）。kind: match = VCT FAN の試合に連動 / custom = 運営が作った2択
+CREATE TABLE IF NOT EXISTS predictions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    guild_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    match_id INTEGER,         -- VCT FAN の試合ID（custom は NULL）
+    title TEXT NOT NULL,
+    option1 TEXT NOT NULL,
+    option2 TEXT NOT NULL,
+    url TEXT,                 -- VCT FAN の試合ページ
+    closes_at INTEGER NOT NULL,  -- 受付の締切（unix 秒。試合なら開始時刻）
+    status TEXT NOT NULL DEFAULT 'open',  -- open（受付中）/ closed（締切・結果待ち）/ settled（精算済み）/ cancelled（中止・返金済み）
+    winner INTEGER,           -- 1 / 2
+    channel_id INTEGER,
+    message_id INTEGER,
+    meta TEXT,                -- 大会名・ラウンドなど表示用（JSON）
+    created_by TEXT,
+    created_at TEXT NOT NULL,
+    settled_at TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS predictions_match ON predictions (guild_id, match_id);
+CREATE TABLE IF NOT EXISTS prediction_picks (
+    prediction_id INTEGER NOT NULL,
+    guild_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    choice INTEGER NOT NULL,  -- 1 / 2
+    bet INTEGER NOT NULL DEFAULT 0,  -- 賭けたDP（0 = チームを選んだだけ）
+    payout INTEGER,           -- 精算後に払ったDP（賭けていなければ NULL）
+    correct INTEGER,          -- 精算後: 的中 1 / ハズレ 0
+    picked_at TEXT NOT NULL,
+    PRIMARY KEY (prediction_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS prediction_picks_user ON prediction_picks (guild_id, user_id);
 CREATE TABLE IF NOT EXISTS sticky_panels (
     channel_id INTEGER PRIMARY KEY,
     guild_id TEXT NOT NULL,
@@ -144,8 +177,13 @@ RESET_PARTS = {
     "items": ("所持アイテム（装備も外す）", {col: None for col in EQUIP_COLUMNS.values()}),
     "profile": ("プロフィール（一言・装備）", {"bio": None, **{col: None for col in EQUIP_COLUMNS.values()}}),
     "intro": ("自己紹介（フォーラムの投稿は残ります）", {}),
+    "predict": ("予想の成績（受付中・結果待ちの予想は残ります）", {}),
     "all": ("すべて（財布の作成状況も含む）", {}),
 }
+
+
+# 予想の成績のリセットで消す参加記録（精算・中止済みの予想のもの。賭けが動いている予想の記録は残す）
+_FINISHED_PICKS = "prediction_id IN (SELECT id FROM predictions WHERE status IN ('settled', 'cancelled'))"
 
 
 # ==========================================
@@ -870,6 +908,8 @@ class EconomyDB:
                 await db.execute("DELETE FROM inventory WHERE guild_id = ? AND user_id = ?", (gid, uid))
             if part in ("intro", "all"):
                 await db.execute("DELETE FROM intros WHERE guild_id = ? AND user_id = ?", (gid, uid))
+            if part in ("predict", "all"):
+                await db.execute(f"DELETE FROM prediction_picks WHERE guild_id = ? AND user_id = ? AND {_FINISHED_PICKS}", (gid, uid))
             if part == "dp":
                 member = await EconomyDB._fetch_member(db, gid, uid)
                 await EconomyDB._change_dp(db, gid, uid, -member["dp"], f"admin_reset:{admin_id}")
@@ -897,6 +937,8 @@ class EconomyDB:
                 await db.execute("DELETE FROM inventory WHERE guild_id = ?", (gid,))
             if part in ("intro", "all"):
                 await db.execute("DELETE FROM intros WHERE guild_id = ?", (gid,))
+            if part in ("predict", "all"):
+                await db.execute(f"DELETE FROM prediction_picks WHERE guild_id = ? AND {_FINISHED_PICKS}", (gid,))
             if part == "all":
                 await db.execute("DELETE FROM members WHERE guild_id = ?", (gid,))
             elif RESET_PARTS[part][1]:
