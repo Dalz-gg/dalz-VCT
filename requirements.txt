@@ -1,3 +1,4 @@
+# -*- coding: utf-8 -*-  (この行があると日本語版Windowsの pip でも読める)
 # --- 基本構成 ---
 discord.py>=2.5.0
 aiosqlite>=0.19.0
