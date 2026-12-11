@@ -1,0 +1,248 @@
+{
+  "configured": true,
+  "generated_at": "2026-12-11T00:00:00.000Z",
+  "site": "https://vct-sigma.vercel.app",
+  "live": [
+    {
+      "id": 18,
+      "url": "https://vct-sigma.vercel.app/matches/18",
+      "status": "live",
+      "start": "2026-12-11T00:00:00.000Z",
+      "time_tbd": false,
+      "best_of": 3,
+      "round": "1日目",
+      "stage": "Group Stage",
+      "tournament": {
+        "slug": "red-bull-home-ground-2026",
+        "name": "Red Bull Home Ground 2026",
+        "short": "Home Ground",
+        "region": "International",
+        "status": "live",
+        "start_date": "2026-12-11",
+        "end_date": "2026-12-14",
+        "url": "https://vct-sigma.vercel.app/live/red-bull-home-ground-2026"
+      },
+      "team1": {
+        "name": "LOUD",
+        "short": "LOUD",
+        "slug": "loud",
+        "url": "https://vct-sigma.vercel.app/teams/loud",
+        "logo": "https://vct-sigma.vercel.app/assets/img/teams/loud/logo.png",
+        "score": 0,
+        "tbd": false
+      },
+      "team2": {
+        "name": "100 Thieves",
+        "short": "100T",
+        "slug": "100-thieves",
+        "url": "https://vct-sigma.vercel.app/teams/100-thieves",
+        "logo": "https://vct-sigma.vercel.app/assets/img/teams/100-thieves/logo.png",
+        "score": 0,
+        "tbd": false
+      },
+      "winner": null,
+      "maps": [],
+      "streams": [
+        {
+          "platform": "twitch",
+          "label": "Red Bull JP (Twitch)",
+          "url": "https://www.twitch.tv/redbulljp"
+        }
+      ]
+    }
+  ],
+  "upcoming": [
+    {
+      "id": 19,
+      "url": "https://vct-sigma.vercel.app/matches/19",
+      "status": "upcoming",
+      "start": "2026-12-11T03:00:00.000Z",
+      "time_tbd": false,
+      "best_of": 3,
+      "round": "1日目",
+      "stage": "Group Stage",
+      "tournament": {
+        "slug": "red-bull-home-ground-2026",
+        "name": "Red Bull Home Ground 2026",
+        "short": "Home Ground",
+        "region": "International",
+        "status": "live",
+        "start_date": "2026-12-11",
+        "end_date": "2026-12-14",
+        "url": "https://vct-sigma.vercel.app/live/red-bull-home-ground-2026"
+      },
+      "team1": {
+        "name": "Shopify Rebellion Black",
+        "short": "SRB",
+        "slug": "shopify-rebellion-black",
+        "url": "https://vct-sigma.vercel.app/teams/shopify-rebellion-black",
+        "logo": "https://vct-sigma.vercel.app/assets/img/teams/shopify-rebellion-black/logo.png",
+        "score": null,
+        "tbd": false
+      },
+      "team2": {
+        "name": "ZETA DIVISION",
+        "short": "ZETA",
+        "slug": "zeta-division",
+        "url": "https://vct-sigma.vercel.app/teams/zeta-division",
+        "logo": "https://vct-sigma.vercel.app/assets/img/teams/zeta-division/logo.png",
+        "score": null,
+        "tbd": false
+      },
+      "winner": null,
+      "maps": [],
+      "streams": [
+        {
+          "platform": "twitch",
+          "label": "Red Bull JP (Twitch)",
+          "url": "https://www.twitch.tv/redbulljp"
+        }
+      ]
+    }
+  ],
+  "results": [
+    {
+      "id": 17,
+      "url": "https://vct-sigma.vercel.app/matches/17",
+      "status": "finished",
+      "start": "2026-12-10T21:00:00.000Z",
+      "time_tbd": false,
+      "best_of": 3,
+      "round": "1日目",
+      "stage": "Group Stage",
+      "tournament": {
+        "slug": "red-bull-home-ground-2026",
+        "name": "Red Bull Home Ground 2026",
+        "short": "Home Ground",
+        "region": "International",
+        "status": "live",
+        "start_date": "2026-12-11",
+        "end_date": "2026-12-14",
+        "url": "https://vct-sigma.vercel.app/live/red-bull-home-ground-2026"
+      },
+      "team1": {
+        "name": "ZETA DIVISION",
+        "short": "ZETA",
+        "slug": "zeta-division",
+        "url": "https://vct-sigma.vercel.app/teams/zeta-division",
+        "logo": "https://vct-sigma.vercel.app/assets/img/teams/zeta-division/logo.png",
+        "score": 2,
+        "tbd": false
+      },
+      "team2": {
+        "name": "Sentinels",
+        "short": "SEN",
+        "slug": "sentinels",
+        "url": "https://vct-sigma.vercel.app/teams/sentinels",
+        "logo": "https://vct-sigma.vercel.app/assets/img/teams/sentinels/logo.png",
+        "score": 0,
+        "tbd": false
+      },
+      "winner": 1,
+      "maps": [
+        {
+          "order": 1,
+          "name": "Bind",
+          "score1": 14,
+          "score2": 12,
+          "status": "finished"
+        },
+        {
+          "order": 2,
+          "name": "Haven",
+          "score1": 13,
+          "score2": 10,
+          "status": "finished"
+        }
+      ],
+      "streams": [
+        {
+          "platform": "twitch",
+          "label": "Red Bull JP (Twitch)",
+          "url": "https://www.twitch.tv/redbulljp"
+        }
+      ]
+    },
+    {
+      "id": 16,
+      "url": "https://vct-sigma.vercel.app/matches/16",
+      "status": "finished",
+      "start": "2026-12-10T18:00:00.000Z",
+      "time_tbd": false,
+      "best_of": 3,
+      "round": "1日目",
+      "stage": "Group Stage",
+      "tournament": {
+        "slug": "red-bull-home-ground-2026",
+        "name": "Red Bull Home Ground 2026",
+        "short": "Home Ground",
+        "region": "International",
+        "status": "live",
+        "start_date": "2026-12-11",
+        "end_date": "2026-12-14",
+        "url": "https://vct-sigma.vercel.app/live/red-bull-home-ground-2026"
+      },
+      "team1": {
+        "name": "Shopify Rebellion Black",
+        "short": "SRB",
+        "slug": "shopify-rebellion-black",
+        "url": "https://vct-sigma.vercel.app/teams/shopify-rebellion-black",
+        "logo": "https://vct-sigma.vercel.app/assets/img/teams/shopify-rebellion-black/logo.png",
+        "score": 1,
+        "tbd": false
+      },
+      "team2": {
+        "name": "100 Thieves",
+        "short": "100T",
+        "slug": "100-thieves",
+        "url": "https://vct-sigma.vercel.app/teams/100-thieves",
+        "logo": "https://vct-sigma.vercel.app/assets/img/teams/100-thieves/logo.png",
+        "score": 2,
+        "tbd": false
+      },
+      "winner": 2,
+      "maps": [
+        {
+          "order": 1,
+          "name": "Lotus",
+          "score1": 16,
+          "score2": 14,
+          "status": "finished"
+        },
+        {
+          "order": 2,
+          "name": "Bind",
+          "score1": 5,
+          "score2": 13,
+          "status": "finished"
+        },
+        {
+          "order": 3,
+          "name": "Summit",
+          "score1": 10,
+          "score2": 13,
+          "status": "finished"
+        }
+      ],
+      "streams": [
+        {
+          "platform": "twitch",
+          "label": "Red Bull JP (Twitch)",
+          "url": "https://www.twitch.tv/redbulljp"
+        }
+      ]
+    }
+  ],
+  "tournaments": [
+    {
+      "slug": "red-bull-home-ground-2026",
+      "name": "Red Bull Home Ground 2026",
+      "short": "Home Ground",
+      "region": "International",
+      "status": "live",
+      "start_date": "2026-12-11",
+      "end_date": "2026-12-14",
+      "url": "https://vct-sigma.vercel.app/live/red-bull-home-ground-2026"
+    }
+  ]
+}
