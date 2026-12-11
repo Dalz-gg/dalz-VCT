@@ -9,11 +9,9 @@ import datetime
 import asyncio
 import re
 
-# --- 設定項目 ---
-ROLE_ID = 1495053704284475612
-ROLE_MENTIONS = f"<@&{ROLE_ID}>"
-DAILY_EVENT_CHANNEL_ID = 1495243831551983807
-NOTIFICATION_CLEANUP_URL = "https://discord.com/channels/1393839904349356183/1487259606534066378"
+from economy import settings
+
+# チャンネル・ロールは /settings で変えられる（event_role / event_daily_channel / event_role_channel）
 
 # --- 1. 通知ボタンの処理クラス ---
 class EventNotificationView(discord.ui.View):
@@ -26,18 +24,19 @@ class EventNotificationView(discord.ui.View):
         custom_id="event_notification_button"
     )
     async def notify_button(self, interaction: discord.Interaction, button: discord.ui.Button):
-        role = interaction.guild.get_role(ROLE_ID)
+        role = await settings.role(interaction.guild, "event_role")
         
         if not role:
             return await interaction.response.send_message("❌ エラー: ロールが見つかりません。", ephemeral=True)
 
         if role in interaction.user.roles:
             # すでにロールを持っている場合
+            cleanup = await settings.channel_link(interaction.guild, "event_role_channel")
             msg = (
                 "🔔イベント通知を受け取る設定になっています！\n"
                 "イベントが開始したらお知らせしますー！\n"
-                f"通知解除は {NOTIFICATION_CLEANUP_URL} からできます\n"
-                "イベントの開始時間になったら、気軽にVCに参加してみよう！"
+                + (f"通知解除は {cleanup} からできます\n" if cleanup else "")
+                + "イベントの開始時間になったら、気軽にVCに参加してみよう！"
             )
             await interaction.response.send_message(msg, ephemeral=True)
         else:
@@ -115,9 +114,10 @@ class ProEventManager(commands.Cog):
             intro_body1 = "VCにてVALORANTやMinecraft等様々なゲームで遊びます！"
             intro_body2 = "新規も大歓迎です。いきなりVCに入って🆗なので、ぜひご参加ください！"
 
+            event_role_id = await settings.get_id(interaction.guild.id, "event_role")
             header_text = (
-                f"{ROLE_MENTIONS}\n"
-                f"## 🎮 {format_text_with_links(intro_title, target_event_links)}🏁\n"
+                (f"<@&{event_role_id}>\n" if event_role_id else "")
+                + f"## 🎮 {format_text_with_links(intro_title, target_event_links)}🏁\n"
                 f"{intro_body1}\n"
                 f"{intro_body2}\n"
                 f"### <t:{int(start.timestamp())}:D> 〜 <t:{int(end.timestamp())}:D> の予定一覧\n"
@@ -157,12 +157,14 @@ class ProEventManager(commands.Cog):
                     count += 1
 
             # 4. フッター
-            components.append({"type": 14, "id": comp_id, "divider": True, "spacing": 2})
-            comp_id += 1
-            components.append({
-                "type": 10, "id": comp_id,
-                "content": "### 📧通知ロールについて\n通知解除などは https://canary.discord.com/channels/1393839904349356183/1487259606534066378 から"
-            })
+            cleanup = await settings.channel_link(interaction.guild, "event_role_channel")
+            if cleanup:
+                components.append({"type": 14, "id": comp_id, "divider": True, "spacing": 2})
+                comp_id += 1
+                components.append({
+                    "type": 10, "id": comp_id,
+                    "content": f"### 📧通知ロールについて\n通知解除などは {cleanup} から"
+                })
 
             # ペイロード送信
             payload = {
@@ -195,8 +197,9 @@ class DailyEventAnnouncer(commands.Cog):
         self.announce_daily_events.cancel()
 
     async def _send_daily_event_message(self, guild):
-        channel = self.bot.get_channel(DAILY_EVENT_CHANNEL_ID)
-        if not channel or not guild: return False
+        if not guild: return False
+        channel = await settings.channel(guild, "event_daily_channel")
+        if not channel: return False
         
         jst = datetime.timezone(datetime.timedelta(hours=9))
         now = datetime.datetime.now(jst)
@@ -238,8 +241,11 @@ class DailyEventAnnouncer(commands.Cog):
         target = now.replace(hour=9, minute=0, second=0, microsecond=0)
         if now > target: target += datetime.timedelta(days=1)
         await asyncio.sleep((target - now).total_seconds())
-        channel = self.bot.get_channel(DAILY_EVENT_CHANNEL_ID)
-        if channel: await self._send_daily_event_message(channel.guild)
+        for guild in self.bot.guilds:
+            try:
+                await self._send_daily_event_message(guild)
+            except Exception as e:
+                print(f"[event] {guild.id} の今日の予定を送れませんでした: {e}")
 
     @announce_daily_events.before_loop
     async def before_announce_daily_events(self):

@@ -2,10 +2,8 @@ import discord
 from discord.ext import commands, tasks
 from discord import app_commands
 import datetime
+from economy import settings
 from economy.emojis import e as em
-
-# ログを送信するチャンネルID
-LOG_CHANNEL_ID = 1531824727155544258
 
 class VcManagerCog(commands.Cog):
     def __init__(self, bot):
@@ -24,13 +22,10 @@ class VcManagerCog(commands.Cog):
 
     @tasks.loop(time=TARGET_TIME)
     async def auto_clear_vcs(self):
-        log_channel = self.bot.get_channel(LOG_CHANNEL_ID)
-        
-        total_deleted = 0
-        cleared_channels = []
-
-        # Botが参加している全サーバーのボイスチャンネルを対象にループ
+        # Botが参加している全サーバーのボイスチャンネルを対象にループ（ログはサーバーごとに送る）
         for guild in self.bot.guilds:
+            total_deleted = 0
+            cleared_channels = []
             for vc in guild.voice_channels:
                 try:
                     # パフォーマンスとDiscord APIの制限を考慮し、直近1000件を対象にパージ
@@ -43,18 +38,20 @@ class VcManagerCog(commands.Cog):
                 except Exception as e:
                     print(f"VC削除エラー ({vc.name}): {e}")
 
-        # ログチャンネルが取得できた場合のみEmbedを送信
-        if log_channel:
+            # ログチャンネル（/settings channel の vc_log_channel）が取得できた場合のみEmbedを送信
+            log_channel = await settings.channel(guild, "vc_log_channel")
+            if not log_channel:
+                continue
             embed = discord.Embed(
                 title=f"{em('trash')}VCチャット自動削除ログ",
                 description="朝5時の自動削除タスクが完了しました。",
                 color=discord.Color.green(),
                 timestamp=discord.utils.utcnow()
             )
-            
+
             if total_deleted > 0:
                 embed.add_field(name="削除したメッセージ総数", value=f"**{total_deleted}** 件", inline=False)
-                
+
                 # チャンネル名リストがEmbedの文字数制限(1024文字)を超えないように処理
                 ch_list = "、".join(cleared_channels)
                 if len(ch_list) > 1024:
@@ -62,8 +59,11 @@ class VcManagerCog(commands.Cog):
                 embed.add_field(name="対象チャンネル", value=ch_list, inline=False)
             else:
                 embed.description = "削除対象のメッセージはありませんでした。"
-            
-            await log_channel.send(embed=embed)
+
+            try:
+                await log_channel.send(embed=embed)
+            except Exception as e:
+                print(f"VCログ送信エラー ({guild.id}): {e}")
 
     @auto_clear_vcs.before_loop
     async def before_auto_clear(self):

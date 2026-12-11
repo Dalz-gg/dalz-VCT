@@ -14,7 +14,7 @@ BRAND_NAME = "DALZ GAMES"
 DEFAULT_ACCENT = "#F2F2F2"  # 初期テーマカラーは白（レッド・ゴールドはショップで購入）
 
 # --- 財布 ---
-WALLET_ROLE_ID = 1531824725855047743  # 財布作成者に付与するロールID
+# 財布作成者に付与するロールは /settings role wallet_role で変えられる
 WALLET_START_BONUS = 1000
 
 # --- レベル ---
@@ -57,9 +57,9 @@ MAX_IMAGE_BYTES = 10 * 1024 * 1024
 # --- 実績（定義は economy/achievements.py） ---
 ACHIEVEMENT_CHECK_COOLDOWN = 20  # 秒。チャット等での実績チェックの間隔
 
-# 画像投稿で承認リクエストを出すチャンネル → 実績ID
+# 画像投稿で承認リクエストを出すチャンネル（/settings の項目）→ 実績ID
+# 送り先は /settings channel achievement_review_channel
 IMAGE_ACHIEVEMENT_CHANNELS = {
-    1492347651218215105: "artist",  # お絵描きチャンネル
-    1492472697597333687: "ramen",   # ラーメンチャンネル
+    "art_channel": "artist",  # お絵描きチャンネル
+    "ramen_channel": "ramen",  # ラーメンチャンネル
 }
-ACHIEVEMENT_REVIEW_CHANNEL_ID = 1485860923616002128

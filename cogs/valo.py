@@ -8,6 +8,7 @@ import datetime
 import traceback
 import re
 import aiosqlite
+from economy import settings
 from economy.emojis import e as em, pe, set_emojis
 
 # 保存場所の変更に対応
@@ -17,8 +18,7 @@ PANEL_CONFIG_PATH = "data/panel_config.json"
 RECRUIT_HISTORY_PATH = "data/recruit_history.json"
 EMOJI_CONFIG_PATH = "data/rank_emojis.json"
 
-# 追加: VALORANT専用VCを作成するカテゴリーID
-VALO_VC_CATEGORY_ID = 1531824727436431459
+# VALORANT専用VCを作成するカテゴリーは /settings category valo_vc_category で変えられる
 
 # 英語のランク名を日本語に変換する辞書
 TRANS_JP = {
@@ -256,7 +256,9 @@ class StartView(discord.ui.View):
             print(f"⚠️ [DBエラー] {e}")
         
         if not user_rank:
-            return await interaction.response.send_message(f"{em('cross')}ランクデータが見つかりません。先に https://canary.discord.com/channels/1393839904349356183/1528251050522312724 からランクを設定（更新）してください。", ephemeral=True)
+            link = await settings.channel_link(interaction.guild, "rank_register_channel")
+            where = f"先に {link} から" if link else "先に"
+            return await interaction.response.send_message(f"{em('cross')}ランクデータが見つかりません。{where}ランクを設定（更新）してください。", ephemeral=True)
         
         history = self.cog.recruit_history.get(str(interaction.user.id))
         
@@ -411,7 +413,7 @@ async def create_recruitment(cog, interaction, max_p, form, user_rank, title, ro
 
     # 変更箇所: カテゴリの取得とVALORANT専用の連番VCの作成
     if vc_mode == "new":
-        category = guild.get_channel(VALO_VC_CATEGORY_ID)
+        category = await settings.channel(guild, "valo_vc_category")
         vc_num = await cog.get_next_vc_number(guild, category)
         vc = await guild.create_voice_channel(
             name=f"VALORANT {vc_num}", 
@@ -580,7 +582,9 @@ class ControlView(discord.ui.View):
             print(f"⚠️ [DBエラー] {e}")
         
         if not user_rank:
-            return await interaction.response.send_message(f"{em('cross')}ランクデータが見つかりません。先に https://canary.discord.com/channels/1393839904349356183/1528251050522312724 からランクを設定（更新）してください。", ephemeral=True)
+            link = await settings.channel_link(interaction.guild, "rank_register_channel")
+            where = f"先に {link} から" if link else "先に"
+            return await interaction.response.send_message(f"{em('cross')}ランクデータが見つかりません。{where}ランクを設定（更新）してください。", ephemeral=True)
 
         data["participants"].append(interaction.user.id)
         data["user_ranks"][interaction.user.id] = user_rank

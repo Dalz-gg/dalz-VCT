@@ -4,13 +4,14 @@ from discord.ext import commands
 import aiohttp
 import os
 
+from economy import settings
+
 # --- 設定 ---
 # キーは .env に書く（.env.example を参照）
 TWITCH_CLIENT_ID = os.getenv("TWITCH_CLIENT_ID", "")
 TWITCH_ACCESS_TOKEN = os.getenv("TWITCH_ACCESS_TOKEN", "")  # channel:manage:broadcast スコープが必要
 BROADCASTER_ID = "1166398028" # TwitchのユーザーID（数字）
-# 編集を許可するロールのID
-ALLOWED_ROLE_ID = 1535181159858704404
+# 編集を許可するロールは /settings role twitch_role で変えられる
 
 class TwitchManager(commands.Cog):
     def __init__(self, bot):
@@ -44,8 +45,9 @@ class TwitchControlView(discord.ui.View):
     async def edit_all(self, interaction: discord.Interaction, button: discord.ui.Button):
         # ロールチェック
         if isinstance(interaction.user, discord.Member):
-            if not any(role.id == ALLOWED_ROLE_ID for role in interaction.user.roles):
-                return await interaction.response.send_message("❌ あなたはDalz鯖の配信者ではありません。", ephemeral=True)
+            allowed_role_id = await settings.get_id(interaction.guild.id, "twitch_role")
+            if not any(role.id == allowed_role_id for role in interaction.user.roles):
+                return await interaction.response.send_message("❌ 配信者ロールを持っていません。", ephemeral=True)
         else:
             return await interaction.response.send_message("❌ サーバー内で実行してください。", ephemeral=True)
 

@@ -3,8 +3,9 @@ from discord import app_commands, ui
 from discord.ext import commands
 import asyncio
 
-# --- 設定 ---
-OWNER_ID = 1220256562371756042
+from economy import settings
+
+# 担当者は /settings user ticket_owner で変えられる
 
 # --- 1. チケットを閉じるボタン (永続View) ---
 class TicketCloseView(ui.View):
@@ -68,7 +69,9 @@ class TicketModal(ui.Modal, title="お問い合わせ内容の記入"):
         embed.add_field(name="内容", value=self.content.value, inline=False)
         embed.set_footer(text=f"User ID: {user.id}")
 
-        welcome_msg = f"{user.mention} さん報告ありがとうございます。<@{OWNER_ID}> が対応にあたるまで今しばらくお待ちください。"
+        owner_id = await settings.get_id(interaction.guild.id, "ticket_owner")
+        owner = f"<@{owner_id}>" if owner_id else "担当者"
+        welcome_msg = f"{user.mention} さん報告ありがとうございます。{owner} が対応にあたるまで今しばらくお待ちください。"
         
         # 閉じるボタン付きでメッセージ送信
         await ticket_channel.send(content=welcome_msg, embed=embed, view=TicketCloseView())
