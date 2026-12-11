@@ -1,0 +1,719 @@
+"""Webダッシュボード: Discordでログインして、サーバーの設定やショップを画面から操作する。
+
+BOTと同じプロセスで動くので、データベースの読み書きやパネルの設置をBOTに直接頼める。
+入れるのは、そのサーバーで「サーバー管理」権限を持つメンバーだけ。
+"""
+import asyncio
+import csv
+import datetime
+import io
+import json
+import os
+import secrets
+import time
+from io import BytesIO
+from urllib.parse import urlencode, urlparse
+
+import aiohttp
+import discord
+from aiohttp import web
+from PIL import Image, ImageDraw, ImageFont, ImageOps
+
+from economy import achievements as ach_mod
+from economy import config, member_admin, shop_admin
+from economy.achievements import ACHIEVEMENT_MAP, ACHIEVEMENTS, CATEGORIES, CATEGORY_MAP
+from economy.db import EQUIP_COLUMNS, RESET_PARTS, EconomyDB, get_level_progress
+from economy.emoji_art import ICONS, render_icon
+from economy.profile import build_profile_card
+from economy.sticky import PANELS
+
+STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
+DISCORD_API = "https://discord.com/api/v10"
+SESSION_COOKIE = "dz_session"
+STATE_COOKIE = "dz_state"
+SESSION_SECONDS = 7 * 24 * 3600
+NOTIFY_MODES = ("same", "channel", "off")
+PANEL_KINDS = ("command_guide",)  # 画面から置けるピン止めパネル（自己紹介は専用の設定から）
+MEMBER_SORTS = ("xp", "dp", "messages", "reactions", "vc_seconds", "achievements", "joined")
+PAGE_SIZE = 50
+VIA = "（Web）"
+DEFAULT_AVATAR = "https://cdn.discordapp.com/embed/avatars/0.png"
+
+# DPの増減の理由（dp_ledger.reason の「:」より前）→ 表示名
+LEDGER_LABELS = {
+    "daily": "デイリー報酬", "wallet_bonus": "財布作成ボーナス", "wallet_delete": "財布の削除",
+    "admin_set": "運営がDPを編集", "admin_reset": "運営がDPをリセット", "admin": "運営がDPを操作", "adjust": "DPの調整",
+    "prediction_bet": "予想にベット", "prediction_payout": "予想の払い戻し", "prediction_refund": "予想の返金",
+    "activity": "活動", "message": "チャット", "reaction": "リアクション", "vc": "VC",
+}
+
+
+def member_json(member: discord.Member, row: dict = None) -> dict:
+    """一覧に出すメンバー1人分（記録がなければ0）"""
+    row = row or {}
+    xp = row.get("xp", 0)
+    level, xp_in, needed, progress = get_level_progress(xp)
+    return {
+        "id": str(member.id), "name": member.display_name, "username": member.name,
+        "avatar": member.display_avatar.url, "joined_at": member.joined_at.isoformat() if member.joined_at else None,
+        "level": level, "xp": xp, "progress": round(progress, 3), "dp": row.get("dp", 0), "wallet": bool(row.get("wallet")),
+        "messages": row.get("messages", 0), "reactions": row.get("reactions", 0), "vc_seconds": row.get("vc_seconds", 0),
+        "achievements": row.get("achievements", 0), "daily_streak": row.get("daily_streak", 0),
+    }
+
+
+def user_brief(guild, user_id) -> dict:
+    member = guild.get_member(int(user_id)) if user_id else None
+    if member:
+        return {"id": str(member.id), "name": member.display_name, "avatar": member.display_avatar.url}
+    return {"id": str(user_id) if user_id else None, "name": f"ID {user_id}" if user_id else "サーバー全体", "avatar": DEFAULT_AVATAR}
+
+
+def _http_error(status, message):
+    """画面に出すエラー（JSON）"""
+    cls = {400: web.HTTPBadRequest, 401: web.HTTPUnauthorized, 403: web.HTTPForbidden, 404: web.HTTPNotFound}[status]
+    return cls(text=json.dumps({"error": message}, ensure_ascii=False), content_type="application/json")
+
+
+def ok(data=None, **extra):
+    return web.json_response({**(data or {}), **extra}, dumps=lambda o: json.dumps(o, ensure_ascii=False))
+
+
+def item_json(gid, item: dict) -> dict:
+    has_image = item["kind"] in ("background", "font") and item.get("asset_path")
+    return {
+        "id": item["id"], "kind": item["kind"], "name": item["name"], "description": item["description"] or "",
+        "price": item["price"], "active": bool(item["active"]), "value": item["value"],
+        "thumb": f"/api/guilds/{gid}/items/{item['id']}/thumb.png" if has_image else None,
+    }
+
+
+class Dashboard:
+    def __init__(self, bot, base_url: str, client_secret: str, port: int):
+        self.bot = bot
+        self.base_url = base_url.rstrip("/")
+        self.client_secret = client_secret
+        self.port = port
+        self.secure = self.base_url.startswith("https://")
+        self.origin = "{0.scheme}://{0.netloc}".format(urlparse(self.base_url))
+        self.sessions = {}    # セッションID → {"user": {...}, "expires": 時刻}
+        self.icon_cache = {}  # アイコンのPNG
+        self.thumb_cache = {} # (商品ID, 更新時刻) → サムネイルのPNG
+        self.runner = None
+
+        app = web.Application(middlewares=[self.guard], client_max_size=25 * 1024 * 1024)
+        app.add_routes([
+            web.get("/", self.index),
+            web.get("/login", self.login),
+            web.get("/callback", self.callback),
+            web.get("/logout", self.logout),
+            web.get("/icons/{key}.png", self.icon),
+            web.get("/font.ttf", self.font),
+            web.get("/api/me", self.me),
+            web.get("/api/guilds/{gid}", self.guild_overview),
+            web.post("/api/guilds/{gid}/notify", self.set_notify),
+            web.post("/api/guilds/{gid}/intro", self.set_intro),
+            web.post("/api/guilds/{gid}/panels", self.add_panel),
+            web.delete("/api/guilds/{gid}/panels/{cid}", self.remove_panel),
+            web.get("/api/guilds/{gid}/items", self.list_items),
+            web.post("/api/guilds/{gid}/items", self.add_item),
+            web.post("/api/guilds/{gid}/items/seed", self.seed_items),
+            web.patch("/api/guilds/{gid}/items/{iid}", self.edit_item),
+            web.get("/api/guilds/{gid}/items/{iid}/thumb.png", self.item_thumb),
+            web.get("/api/guilds/{gid}/items/{iid}/preview.png", self.item_preview),
+            web.get("/api/guilds/{gid}/overview", self.overview),
+            web.get("/api/guilds/{gid}/members", self.list_members),
+            web.get("/api/guilds/{gid}/members.csv", self.members_csv),
+            web.get("/api/guilds/{gid}/members/{uid}", self.member_detail),
+            web.get("/api/guilds/{gid}/members/{uid}/card.png", self.member_card),
+            web.post("/api/guilds/{gid}/members/{uid}/set", self.member_set),
+            web.post("/api/guilds/{gid}/members/{uid}/reset", self.member_reset),
+            web.post("/api/guilds/{gid}/members/{uid}/achievements", self.member_grant),
+            web.delete("/api/guilds/{gid}/members/{uid}/achievements/{aid}", self.member_revoke),
+            web.post("/api/guilds/{gid}/members/{uid}/items", self.member_give_item),
+            web.delete("/api/guilds/{gid}/members/{uid}/items/{iid}", self.member_remove_item),
+            web.get("/api/guilds/{gid}/achievements", self.achievement_stats),
+            web.get("/api/guilds/{gid}/logs", self.logs),
+        ])
+        app.router.add_static("/static/", STATIC_DIR)
+        self.app = app
+
+    # ==========================================
+    # 起動・停止
+    # ==========================================
+    async def start(self):
+        self.runner = web.AppRunner(self.app, access_log=None)
+        await self.runner.setup()
+        await web.TCPSite(self.runner, "0.0.0.0", self.port).start()
+        print(f"[Dashboard] {self.base_url} （ポート {self.port}）で起動しました")
+
+    async def stop(self):
+        if self.runner:
+            await self.runner.cleanup()
+
+    # ==========================================
+    # ログイン状態・権限のチェック
+    # ==========================================
+    @web.middleware
+    async def guard(self, request: web.Request, handler):
+        if request.path.startswith("/api/"):
+            request["user"] = self.session_user(request)
+            if not request["user"]:
+                raise _http_error(401, "ログインしてください。")
+            # 他のサイトから勝手に操作されないよう、書き換えは自分のサイトからの送信だけ受け付ける
+            if request.method not in ("GET", "HEAD") and request.headers.get("Origin") != self.origin:
+                raise _http_error(403, "不正なリクエストです。ページを開き直してください。")
+        return await handler(request)
+
+    def session_user(self, request):
+        session = self.sessions.get(request.cookies.get(SESSION_COOKIE, ""))
+        if not session or session["expires"] < time.time():
+            return None
+        return session["user"]
+
+    def member_of(self, request, admin=False) -> tuple:
+        """URLのサーバーと、そこでの自分（サーバー管理権限がなければ403）。
+        admin=True はメンバーデータの書き換えなど、/data と同じく「管理者」権限が要る操作"""
+        try:
+            guild = self.bot.get_guild(int(request.match_info["gid"]))
+        except ValueError:
+            guild = None
+        member = guild.get_member(int(request["user"]["id"])) if guild else None
+        if not member or not member.guild_permissions.manage_guild:
+            raise _http_error(403, "このサーバーを管理する権限がありません。")
+        if admin and not member.guild_permissions.administrator:
+            raise _http_error(403, "メンバーデータの変更は「管理者」権限を持つ人だけができます。")
+        return guild, member
+
+    def target_of(self, guild, request) -> discord.Member:
+        try:
+            target = guild.get_member(int(request.match_info["uid"]))
+        except ValueError:
+            target = None
+        if not target or target.bot:
+            raise _http_error(404, "メンバーが見つかりません（サーバーを抜けた可能性があります）。")
+        return target
+
+    def channel_of(self, guild, channel_id, kinds=(discord.TextChannel, discord.ForumChannel)):
+        try:
+            channel = guild.get_channel(int(channel_id))
+        except (TypeError, ValueError):
+            channel = None
+        if not isinstance(channel, kinds):
+            raise _http_error(400, "チャンネルを選んでください。")
+        return channel
+
+    async def log(self, guild, member, action, detail):
+        await EconomyDB.log_admin(guild.id, member.id, None, action, f"{detail}（Web）")
+
+    # ==========================================
+    # ページ・ログイン
+    # ==========================================
+    async def index(self, request):
+        return web.FileResponse(os.path.join(STATIC_DIR, "index.html"), headers={"Cache-Control": "no-cache"})
+
+    def _cookie(self, response, name, value, max_age):
+        response.set_cookie(name, value, max_age=max_age, httponly=True, secure=self.secure, samesite="Lax", path="/")
+
+    async def login(self, request):
+        state = secrets.token_urlsafe(24)
+        query = urlencode({
+            "client_id": self.bot.application_id, "response_type": "code", "scope": "identify",
+            "redirect_uri": f"{self.base_url}/callback", "state": state, "prompt": "none",
+        })
+        response = web.HTTPFound(f"https://discord.com/oauth2/authorize?{query}")
+        self._cookie(response, STATE_COOKIE, state, 600)
+        return response
+
+    async def callback(self, request):
+        code, state = request.query.get("code"), request.query.get("state")
+        if not code or not state or state != request.cookies.get(STATE_COOKIE):
+            raise web.HTTPFound("/?error=login")
+        async with aiohttp.ClientSession() as http:
+            token_res = await http.post(f"{DISCORD_API}/oauth2/token", data={
+                "grant_type": "authorization_code", "code": code, "redirect_uri": f"{self.base_url}/callback",
+                "client_id": str(self.bot.application_id), "client_secret": self.client_secret,
+            })
+            if token_res.status != 200:
+                print(f"[Dashboard] token error {token_res.status}: {await token_res.text()}")
+                raise web.HTTPFound("/?error=login")
+            access = (await token_res.json())["access_token"]
+            user_res = await http.get(f"{DISCORD_API}/users/@me", headers={"Authorization": f"Bearer {access}"})
+            user = await user_res.json()
+        avatar = (f"https://cdn.discordapp.com/avatars/{user['id']}/{user['avatar']}.png?size=128" if user.get("avatar")
+                  else "https://cdn.discordapp.com/embed/avatars/0.png")
+        sid = secrets.token_urlsafe(32)
+        self.sessions = {k: v for k, v in self.sessions.items() if v["expires"] > time.time()}  # 期限切れを掃除
+        self.sessions[sid] = {"user": {"id": user["id"], "name": user.get("global_name") or user["username"], "avatar": avatar},
+                              "expires": time.time() + SESSION_SECONDS}
+        response = web.HTTPFound("/")
+        self._cookie(response, SESSION_COOKIE, sid, SESSION_SECONDS)
+        response.del_cookie(STATE_COOKIE, path="/")
+        return response
+
+    async def logout(self, request):
+        self.sessions.pop(request.cookies.get(SESSION_COOKIE, ""), None)
+        response = web.HTTPFound("/")
+        response.del_cookie(SESSION_COOKIE, path="/")
+        return response
+
+    async def icon(self, request):
+        key = request.match_info["key"]
+        if key not in ICONS:
+            raise web.HTTPNotFound()
+        if key not in self.icon_cache:
+            self.icon_cache[key] = await asyncio.to_thread(render_icon, key)
+        return web.Response(body=self.icon_cache[key], content_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
+
+    async def font(self, request):
+        return web.FileResponse(config.DEFAULT_FONT_PATH, headers={"Cache-Control": "public, max-age=86400"})
+
+    # ==========================================
+    # API: 自分・サーバー設定
+    # ==========================================
+    async def me(self, request):
+        user = request["user"]
+        guilds = []
+        for guild in self.bot.guilds:
+            member = guild.get_member(int(user["id"]))
+            if member and member.guild_permissions.manage_guild:
+                guilds.append({"id": str(guild.id), "name": guild.name, "icon": guild.icon.url if guild.icon else None,
+                               "admin": member.guild_permissions.administrator})
+        return ok(user=user, guilds=guilds, kinds=config.ITEM_KINDS, brand=config.BRAND_NAME)
+
+    async def guild_overview(self, request):
+        guild, _ = self.member_of(request)
+        me = guild.me
+        channels = []
+        for channel in sorted(guild.text_channels + list(guild.forums), key=lambda c: (c.category.position if c.category else -1, c.position)):
+            perms = channel.permissions_for(me)
+            channels.append({
+                "id": str(channel.id), "name": channel.name, "category": channel.category.name if channel.category else "",
+                "kind": "forum" if isinstance(channel, discord.ForumChannel) else "text",
+                "ok": perms.view_channel and perms.send_messages,
+            })
+        settings = await EconomyDB.get_settings(guild.id)
+        sticky = self.bot.get_cog("StickyCog")
+        panels = [{"channel_id": str(cid), "label": label, "kind": sticky.panels[cid]["kind"]}
+                  for cid, label in (sticky.panels_in(guild.id) if sticky else [])]
+
+        def notify(target):
+            cid = settings[f"{target}_channel_id"]
+            return {"mode": settings[f"{target}_mode"], "channel_id": str(cid) if cid else None}
+        return ok(
+            guild={"id": str(guild.id), "name": guild.name, "icon": guild.icon.url if guild.icon else None,
+                   "members": guild.member_count},
+            channels=channels,
+            notify={"levelup": notify("levelup"), "achievement": notify("achievement")},
+            intro={"channel_id": str(settings["intro_forum_id"]) if settings["intro_forum_id"] else None},
+            panels=panels,
+        )
+
+    async def set_notify(self, request):
+        guild, member = self.member_of(request)
+        body = await request.json()
+        target, mode = body.get("target"), body.get("mode")
+        if target not in ("levelup", "achievement") or mode not in NOTIFY_MODES:
+            raise _http_error(400, "設定の内容が正しくありません。")
+        channel = self.channel_of(guild, body.get("channel_id"), (discord.TextChannel,)) if mode == "channel" else None
+        await EconomyDB.set_notify_mode(guild.id, target, mode, channel.id if channel else None)
+        label = {"levelup": "レベルアップ通知", "achievement": "実績解除の通知"}[target]
+        where = {"same": "達成したチャンネル", "off": "通知しない"}.get(mode) or f"#{channel.name}"
+        await self.log(guild, member, "設定", f"{label}: {where}")
+        return ok(message=f"{label}を「{where}」にしました。")
+
+    async def set_intro(self, request):
+        guild, member = self.member_of(request)
+        channel = self.channel_of(guild, (await request.json()).get("channel_id"))
+        cog = self.bot.get_cog("IntroCog")
+        if not cog:
+            raise _http_error(400, "自己紹介機能が読み込まれていません。")
+        success, message = await cog.setup_channel(channel)
+        await self.log(guild, member, "設定", f"自己紹介チャンネル: #{channel.name}")
+        if not success:
+            raise _http_error(400, message)
+        return ok(message=message)
+
+    async def add_panel(self, request):
+        guild, member = self.member_of(request)
+        body = await request.json()
+        kind = body.get("kind")
+        if kind not in PANEL_KINDS or kind not in PANELS:
+            raise _http_error(400, "このパネルは置けません。")
+        channel = self.channel_of(guild, body.get("channel_id"), (discord.TextChannel,))
+        sticky = self.bot.get_cog("StickyCog")
+        guide = self.bot.get_cog("CommandGuideCog")
+        if guide:
+            await guide.command_ids(refresh=True)
+        try:
+            await sticky.pin(channel, kind)
+        except discord.HTTPException as err:
+            raise _http_error(400, f"パネルを送れませんでした（{err.text or err.status}）。BOTの権限を確認してください。")
+        label = PANELS[kind][0]
+        await self.log(guild, member, "設定", f"{label}を #{channel.name} にピン止め")
+        return ok(message=f"{label}を #{channel.name} にピン止めしました。")
+
+    async def remove_panel(self, request):
+        guild, member = self.member_of(request)
+        sticky = self.bot.get_cog("StickyCog")
+        cid = int(request.match_info["cid"])
+        panel = sticky.panels.get(cid) if sticky else None
+        if not panel or str(panel["guild_id"]) != str(guild.id):
+            raise _http_error(404, "そのパネルは見つかりません。")
+        await sticky.unpin(cid)
+        await self.log(guild, member, "設定", f"{PANELS.get(panel['kind'], (panel['kind'],))[0]}のピン止めを解除")
+        return ok(message="ピン止めを解除しました。")
+
+    # ==========================================
+    # API: ショップ
+    # ==========================================
+    async def list_items(self, request):
+        guild, _ = self.member_of(request)
+        items = await EconomyDB.list_items(guild.id, active_only=False)
+        return ok(items=[item_json(guild.id, i) for i in items])
+
+    async def _item(self, guild, request):
+        try:
+            item = await EconomyDB.get_item(guild.id, int(request.match_info["iid"]))
+        except ValueError:
+            item = None
+        if not item:
+            raise _http_error(404, "商品が見つかりません。")
+        return item
+
+    @staticmethod
+    def _validate(name, price, description, kind):
+        name = (name or "").strip()
+        limit = 30 if kind == "title" else 50
+        if not 1 <= len(name) <= limit:
+            raise _http_error(400, f"名前は1〜{limit}文字で入力してください。")
+        try:
+            price = int(price)
+        except (TypeError, ValueError):
+            raise _http_error(400, "価格は数字で入力してください。")
+        if price < 0:
+            raise _http_error(400, "価格は0以上にしてください。")
+        description = (description or "").strip() or None
+        if description and len(description) > 80:
+            raise _http_error(400, "説明は80文字までです。")
+        return name, price, description
+
+    async def add_item(self, request):
+        guild, member = self.member_of(request)
+        form = await request.post()
+        kind = form.get("kind")
+        if kind not in config.ITEM_KINDS:
+            raise _http_error(400, "種類を選んでください。")
+        name, price, description = self._validate(form.get("name"), form.get("price"), form.get("description"), kind)
+        upload = form.get("file")
+        note = None
+        try:
+            if kind in ("background", "font"):
+                if not isinstance(upload, web.FileField):
+                    raise _http_error(400, "ファイルを選んでください。")
+                data = upload.file.read()
+                if kind == "background":
+                    item_id = await shop_admin.add_background(guild.id, name, price, description, data)
+                else:
+                    item_id, has_japanese = await shop_admin.add_font(guild.id, name, price, description, upload.filename, data)
+                    if not has_japanese:
+                        note = "このフォントは日本語を含まないため、日本語部分はデフォルトフォントで表示されます。"
+            elif kind == "title":
+                item_id = await shop_admin.add_title(guild.id, name, price, description)
+            else:
+                item_id = await shop_admin.add_color(guild.id, name, price, description, form.get("color"))
+        except shop_admin.ShopError as err:
+            raise _http_error(400, str(err))
+        await self.log(guild, member, "ショップ", f"{config.ITEM_KINDS[kind]}「{name}」を登録")
+        item = await EconomyDB.get_item(guild.id, item_id)
+        return ok(item=item_json(guild.id, item), message=f"「{name}」を登録しました。", note=note)
+
+    async def seed_items(self, request):
+        guild, member = self.member_of(request)
+        added = await shop_admin.seed_starter_items(guild.id)
+        await self.log(guild, member, "ショップ", f"スターター商品を{added}個登録")
+        return ok(message=f"スターター商品を {added} 個登録しました。" if added else "スターター商品はすべて登録済みです。")
+
+    async def edit_item(self, request):
+        guild, member = self.member_of(request)
+        item = await self._item(guild, request)
+        body = await request.json()
+        name, price, description = self._validate(body.get("name", item["name"]), body.get("price", item["price"]),
+                                                  body.get("description", item["description"]), item["kind"])
+        fields = {"name": name, "price": price, "description": description or "", "active": int(bool(body.get("active", item["active"])))}
+        if item["kind"] == "title":
+            fields["value"] = name
+        elif item["kind"] == "color" and body.get("value"):
+            try:
+                fields["value"] = shop_admin.normalize_color(body["value"])
+            except shop_admin.ShopError as err:
+                raise _http_error(400, str(err))
+        await EconomyDB.update_item(guild.id, item["id"], **fields)
+        await self.log(guild, member, "ショップ", f"#{item['id']}「{name}」を編集")
+        return ok(item=item_json(guild.id, await EconomyDB.get_item(guild.id, item["id"])), message=f"「{name}」を保存しました。")
+
+    async def item_thumb(self, request):
+        guild, _ = self.member_of(request)
+        item = await self._item(guild, request)
+        path = item.get("asset_path")
+        if item["kind"] not in ("background", "font") or not path or not os.path.exists(path):
+            raise web.HTTPNotFound()
+        key = (item["id"], os.path.getmtime(path))
+        if key not in self.thumb_cache:
+            self.thumb_cache[key] = await asyncio.to_thread(render_thumb, item["kind"], path)
+        return web.Response(body=self.thumb_cache[key], content_type="image/png", headers={"Cache-Control": "private, max-age=3600"})
+
+    async def item_preview(self, request):
+        """管理者自身のプロフィールカードで、この商品を試着した画像"""
+        guild, member = self.member_of(request)
+        item = await self._item(guild, request)
+        image = await build_profile_card(member, preview={item["kind"]: item})
+        return web.Response(body=image.getvalue(), content_type="image/png", headers={"Cache-Control": "no-store"})
+
+
+    # ==========================================
+    # API: ホーム（サーバーの概要）
+    # ==========================================
+    async def overview(self, request):
+        guild, _ = self.member_of(request)
+        rows = {r["user_id"]: r for r in await EconomyDB.list_members(guild.id)}
+        people = [member_json(m, rows.get(str(m.id))) for m in guild.members if not m.bot]
+        active = [p for p in people if p["xp"] > 0]
+        buckets = [("Lv.1〜4", 1, 4), ("Lv.5〜9", 5, 9), ("Lv.10〜19", 10, 19), ("Lv.20〜29", 20, 29), ("Lv.30〜", 30, 10 ** 9)]
+        logs = await EconomyDB.get_admin_log(guild.id, None, limit=8)
+        items = await EconomyDB.list_items(guild.id, active_only=True)
+        return ok(
+            stats={
+                "members": len(people), "active": len(active), "wallets": sum(p["wallet"] for p in people),
+                "dp_total": sum(p["dp"] for p in people if p["wallet"]), "messages": sum(p["messages"] for p in people),
+                "vc_hours": sum(p["vc_seconds"] for p in people) // 3600,
+                "achievements": sum(p["achievements"] for p in people), "items": len(items),
+            },
+            top=sorted(active, key=lambda p: -p["xp"])[:5],
+            levels=[{"label": label, "count": sum(lo <= p["level"] <= hi for p in active)} for label, lo, hi in buckets],
+            logs=[self.log_json(guild, r) for r in logs],
+        )
+
+    def log_json(self, guild, row) -> dict:
+        return {"id": row["id"], "at": row["created_at"], "action": row["action"], "detail": row["detail"] or "",
+                "admin": user_brief(guild, row["admin_id"]), "target": user_brief(guild, row["target_id"])}
+
+    # ==========================================
+    # API: メンバー
+    # ==========================================
+    async def _people(self, guild, request):
+        """検索・並べ替えをしたメンバーの一覧"""
+        rows = {r["user_id"]: r for r in await EconomyDB.list_members(guild.id)}
+        people = [member_json(m, rows.get(str(m.id))) for m in guild.members if not m.bot]
+        q = request.query.get("q", "").strip().lower()
+        if q:
+            people = [p for p in people if q in p["name"].lower() or q in p["username"].lower() or q == p["id"]]
+        sort = request.query.get("sort", "xp")
+        sort = sort if sort in MEMBER_SORTS else "xp"
+        if sort == "joined":
+            people.sort(key=lambda p: p["joined_at"] or "", reverse=True)
+        else:
+            people.sort(key=lambda p: (-p[sort], p["name"].lower()))
+        return people
+
+    async def list_members(self, request):
+        guild, _ = self.member_of(request)
+        people = await self._people(guild, request)
+        try:
+            page = max(0, int(request.query.get("page", 0)))
+        except ValueError:
+            page = 0
+        return ok(members=people[page * PAGE_SIZE:(page + 1) * PAGE_SIZE], total=len(people), page=page, page_size=PAGE_SIZE)
+
+    async def members_csv(self, request):
+        guild, _ = self.member_of(request)
+        people = await self._people(guild, request)
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow(["ユーザーID", "表示名", "ユーザー名", "レベル", "XP", "DP", "財布", "メッセージ", "リアクション", "VC(分)", "実績", "参加日"])
+        for p in people:
+            writer.writerow([p["id"], p["name"], p["username"], p["level"], p["xp"], p["dp"], "あり" if p["wallet"] else "なし",
+                             p["messages"], p["reactions"], p["vc_seconds"] // 60, p["achievements"], (p["joined_at"] or "")[:10]])
+        name = f"members_{datetime.date.today():%Y%m%d}.csv"
+        return web.Response(body=("﻿" + buf.getvalue()).encode("utf-8"), content_type="text/csv",  # Excelで文字化けしないようBOM付き
+                            headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+    def ledger_label(self, reason: str, items: dict) -> str:
+        base, _, arg = reason.partition(":")
+        if base == "level_up":
+            return f"レベルアップ報酬（Lv.{arg}）"
+        if base == "purchase":
+            item = items.get(int(arg)) if arg.isdigit() else None
+            return f"購入「{item['name']}」" if item else "アイテムを購入"
+        if base == "achievement":
+            ach = ACHIEVEMENT_MAP.get(arg)
+            return f"実績「{ach.name}」の報酬" if ach else "実績の報酬"
+        return LEDGER_LABELS.get(base, reason)
+
+    async def member_detail(self, request):
+        guild, viewer = self.member_of(request)
+        target = self.target_of(guild, request)
+        gid, uid = guild.id, target.id
+        stats = await EconomyDB.get_member(gid, uid)
+        row = next((r for r in await EconomyDB.list_members(gid) if r["user_id"] == str(uid)), stats)
+        unlocked = await EconomyDB.get_unlocked(gid, uid)
+        metrics = await ach_mod.collect_metrics(target)
+        counts, total = await EconomyDB.achievement_rates(gid)
+        all_items = {i["id"]: i for i in await EconomyDB.list_items(gid, active_only=False)}
+        inventory = await EconomyDB.get_inventory(gid, uid)
+        ledger = await EconomyDB.get_ledger(gid, uid, limit=80)
+        logs = await EconomyDB.get_admin_log(gid, uid, limit=40)
+        intro = await EconomyDB.get_intro(gid, uid)
+        level, xp_in, needed, progress = get_level_progress(stats["xp"])
+
+        achievements = []
+        for a in ACHIEVEMENTS:
+            current, goal = ach_mod.progress_of(a, metrics, unlocked)
+            achievements.append({
+                "id": a.id, "name": a.name, "desc": a.desc, "category": a.category, "secret": a.secret,
+                "unlocked_at": unlocked.get(a.id), "label": ach_mod.progress_label(a, metrics, unlocked),
+                "ratio": 1.0 if a.id in unlocked else (min(1.0, current / goal) if goal else 0.0),
+                "rate": counts.get(a.id, 0) / total if total else 0, "reward_dp": a.reward_dp, "reward_xp": a.reward_xp,
+            })
+
+        # 行動履歴: DPの増減・実績の解除・アイテムの入手・運営の操作を時間順にまとめる
+        purchased = {int(r["reason"].split(":")[1]) for r in ledger if r["reason"].startswith("purchase:") and r["reason"].split(":")[1].isdigit()}
+        timeline = [{"at": r["created_at"], "type": "dp", "amount": r["amount"], "balance": r["balance"],
+                     "text": self.ledger_label(r["reason"], all_items)} for r in ledger]
+        timeline += [{"at": at, "type": "achievement", "text": f"実績「{ACHIEVEMENT_MAP[a].name}」を解除"}
+                     for a, at in unlocked.items() if a in ACHIEVEMENT_MAP]
+        timeline += [{"at": i["acquired_at"], "type": "item", "text": f"アイテム「{i['name'] or '削除された商品'}」を入手"}
+                     for i in inventory if i["item_id"] not in purchased]
+        timeline += [{"at": r["created_at"], "type": "admin", "text": f"{r['action']}: {r['detail'] or ''}",
+                      "by": user_brief(guild, r["admin_id"])["name"]} for r in logs]
+        timeline.sort(key=lambda t: t["at"] or "", reverse=True)
+
+        equipped = {kind: all_items.get(stats[col]) for kind, col in EQUIP_COLUMNS.items()}
+        owned = {i["item_id"] for i in inventory}
+        roles = [r for r in reversed(target.roles) if not r.is_default()][:10]
+        return ok(
+            member={**member_json(target, row), "created_at": target.created_at.isoformat(),
+                    "roles": [{"name": r.name, "color": f"#{r.color.value:06X}" if r.color.value else None} for r in roles]},
+            stats={"level": level, "xp": stats["xp"], "xp_in_level": xp_in, "xp_needed": needed, "progress": round(progress, 3),
+                   "dp": stats["dp"], "wallet": bool(stats["wallet"]), "messages": stats["messages"], "reactions": stats["reactions"],
+                   "vc_seconds": stats["vc_seconds"], "daily_total": stats["daily_total"], "daily_streak": stats["daily_streak"],
+                   "best_streak": stats["best_streak"], "last_daily_at": stats["last_daily_at"], "bio": stats["bio"]},
+            equipped={kind: (item["name"] if item else None) for kind, item in equipped.items()},
+            intro={k: intro.get(k) for k in ("nickname", "personality", "games", "playtime", "about")} if intro else None,
+            achievements=achievements,
+            categories=[{"key": c.key, "name": c.name, "color": c.color} for c in CATEGORIES],
+            inventory=[{"id": i["item_id"], "name": i["name"] or "削除された商品", "kind": i["kind"], "acquired_at": i["acquired_at"],
+                        "equipped": any(item and item["id"] == i["item_id"] for item in equipped.values())} for i in inventory],
+            giftable=[{"id": i["id"], "name": i["name"], "kind": i["kind"]} for i in all_items.values() if i["id"] not in owned],
+            timeline=timeline[:120],
+            fields=[{"key": k, "label": label, "value": member_admin.field_value(stats, k)} for k, (label, _, _) in member_admin.FIELDS.items()],
+            resets=[{"key": k, "label": label} for k, (label, _) in RESET_PARTS.items()],
+            can_edit=viewer.guild_permissions.administrator,
+        )
+
+    async def member_card(self, request):
+        guild, _ = self.member_of(request)
+        image = await build_profile_card(self.target_of(guild, request))
+        return web.Response(body=image.getvalue(), content_type="image/png", headers={"Cache-Control": "no-store"})
+
+    async def member_set(self, request):
+        guild, admin = self.member_of(request, admin=True)
+        target = self.target_of(guild, request)
+        body = await request.json()
+        key = body.get("field")
+        if key not in member_admin.FIELDS:
+            raise _http_error(400, "編集する項目を選んでください。")
+        try:
+            value = int(str(body.get("value")).replace(",", ""))
+        except ValueError:
+            raise _http_error(400, "数字を入力してください。")
+        if value < 0:
+            raise _http_error(400, "0以上の数字を入力してください。")
+        detail = await member_admin.apply_set(guild, admin, target, key, value, via=VIA)
+        return ok(message=f"{target.display_name} の {detail} にしました。")
+
+    async def member_reset(self, request):
+        guild, admin = self.member_of(request, admin=True)
+        target = self.target_of(guild, request)
+        part = (await request.json()).get("part")
+        if part not in RESET_PARTS:
+            raise _http_error(400, "リセットする項目を選んでください。")
+        detail = await member_admin.apply_reset(guild, admin, target, part, via=VIA)
+        return ok(message=f"{target.display_name} の{detail}しました。")
+
+    async def member_grant(self, request):
+        guild, admin = self.member_of(request, admin=True)
+        target = self.target_of(guild, request)
+        ach = ACHIEVEMENT_MAP.get((await request.json()).get("achievement"))
+        cog = self.bot.get_cog("AchievementCog")
+        if not ach or not cog:
+            raise _http_error(400, "実績が見つかりません。")
+        if not await cog.grant_and_announce(target, ach):  # 報酬も付与。通知は設定どおり（指定チャンネルがあればそこへ）
+            raise _http_error(400, "すでに解除済みです。")
+        await EconomyDB.log_admin(guild.id, admin.id, target.id, "実績", f"実績「{ach.name}」を付与{VIA}")
+        return ok(message=f"{target.display_name} の実績「{ach.name}」を解除しました。")
+
+    async def member_revoke(self, request):
+        guild, admin = self.member_of(request, admin=True)
+        target = self.target_of(guild, request)
+        success, detail = await member_admin.revoke_achievement(guild, admin, target, request.match_info["aid"], via=VIA)
+        if not success:
+            raise _http_error(400, detail)
+        return ok(message=f"{target.display_name} の{detail}ました。")
+
+    async def member_give_item(self, request):
+        guild, admin = self.member_of(request, admin=True)
+        target = self.target_of(guild, request)
+        try:
+            item_id = int((await request.json()).get("item_id"))
+        except (TypeError, ValueError):
+            raise _http_error(400, "アイテムを選んでください。")
+        success, detail = await member_admin.give_item(guild, admin, target, item_id, via=VIA)
+        if not success:
+            raise _http_error(400, detail)
+        return ok(message=f"{target.display_name} に{detail}しました。")
+
+    async def member_remove_item(self, request):
+        guild, admin = self.member_of(request, admin=True)
+        target = self.target_of(guild, request)
+        success, detail = await member_admin.remove_item(guild, admin, target, int(request.match_info["iid"]), via=VIA)
+        if not success:
+            raise _http_error(400, detail)
+        return ok(message=f"{target.display_name} の{detail}しました。")
+
+    # ==========================================
+    # API: 実績の達成状況・操作ログ
+    # ==========================================
+    async def achievement_stats(self, request):
+        guild, _ = self.member_of(request)
+        counts, total = await EconomyDB.achievement_rates(guild.id)
+        return ok(total=total, categories=[{
+            "key": c.key, "name": c.name, "color": c.color,
+            "achievements": [{"id": a.id, "name": a.name, "desc": a.desc, "secret": a.secret, "auto": a.auto,
+                              "count": counts.get(a.id, 0), "rate": counts.get(a.id, 0) / total if total else 0,
+                              "reward_dp": a.reward_dp, "reward_xp": a.reward_xp, "reward_title": a.reward_title}
+                             for a in ACHIEVEMENTS if a.category == c.key],
+        } for c in CATEGORIES])
+
+    async def logs(self, request):
+        guild, _ = self.member_of(request)
+        rows = await EconomyDB.get_admin_log(guild.id, None, limit=200)
+        return ok(logs=[self.log_json(guild, r) for r in rows])
+
+
+def render_thumb(kind: str, path: str) -> bytes:
+    """一覧に出す小さな画像（背景は縮小、フォントは見本の文字）"""
+    if kind == "background":
+        image = ImageOps.fit(Image.open(path).convert("RGB"), (480, 256), Image.LANCZOS)
+    else:
+        image = Image.new("RGB", (480, 256), (20, 23, 29))
+        draw = ImageDraw.Draw(image)
+        for text, size, y, fill in (("Aa あア 字", 64, 70, (245, 246, 248)), ("DALZ GAMES 0123", 30, 170, (140, 148, 162))):
+            try:
+                font = ImageFont.truetype(path, size)
+            except OSError:
+                font = ImageFont.truetype(config.DEFAULT_FONT_PATH, size)
+            draw.text((240, y), text, font=font, fill=fill, anchor="mm")
+    buf = BytesIO()
+    image.save(buf, "PNG", optimize=True)
+    return buf.getvalue()

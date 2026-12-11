@@ -1,0 +1,1013 @@
+import datetime
+import os
+import random
+from dataclasses import dataclass, field
+
+import aiosqlite
+
+from economy import config
+
+# テストから差し替えられるようにモジュール変数で持つ
+DB_PATH = config.DB_PATH
+
+_initialized_paths = set()
+
+MEMBER_DEFAULTS = {
+    "xp": 0, "dp": 0, "wallet": 0,
+    "messages": 0, "reactions": 0, "vc_seconds": 0,
+    "last_xp_message_at": 0.0, "last_xp_reaction_at": 0.0,
+    "last_daily_at": None, "daily_streak": 0, "daily_total": 0, "best_streak": 0,
+    "bio": None,
+    "bg_item_id": None, "font_item_id": None, "title_item_id": None, "color_item_id": None,
+}
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS members (
+    guild_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    xp INTEGER NOT NULL DEFAULT 0,
+    dp INTEGER NOT NULL DEFAULT 0,
+    wallet INTEGER NOT NULL DEFAULT 0,
+    messages INTEGER NOT NULL DEFAULT 0,
+    reactions INTEGER NOT NULL DEFAULT 0,
+    vc_seconds INTEGER NOT NULL DEFAULT 0,
+    last_xp_message_at REAL NOT NULL DEFAULT 0,
+    last_xp_reaction_at REAL NOT NULL DEFAULT 0,
+    last_daily_at TEXT,
+    daily_streak INTEGER NOT NULL DEFAULT 0,
+    daily_total INTEGER NOT NULL DEFAULT 0,
+    best_streak INTEGER NOT NULL DEFAULT 0,
+    bio TEXT,
+    bg_item_id INTEGER,
+    font_item_id INTEGER,
+    title_item_id INTEGER,
+    color_item_id INTEGER,
+    PRIMARY KEY (guild_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS dp_ledger (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    guild_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    amount INTEGER NOT NULL,
+    balance INTEGER NOT NULL,
+    reason TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS achievements (
+    guild_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    ach_id TEXT NOT NULL,
+    unlocked_at TEXT NOT NULL,
+    PRIMARY KEY (guild_id, user_id, ach_id)
+);
+CREATE TABLE IF NOT EXISTS shop_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    guild_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    name TEXT NOT NULL,
+    description TEXT,
+    price INTEGER NOT NULL,
+    asset_path TEXT,
+    value TEXT,
+    active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS inventory (
+    guild_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    item_id INTEGER NOT NULL,
+    acquired_at TEXT NOT NULL,
+    PRIMARY KEY (guild_id, user_id, item_id)
+);
+CREATE TABLE IF NOT EXISTS admin_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    guild_id TEXT NOT NULL,
+    admin_id TEXT NOT NULL,
+    target_id TEXT,
+    action TEXT NOT NULL,
+    detail TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS guild_settings (
+    guild_id TEXT PRIMARY KEY,
+    levelup_mode TEXT NOT NULL DEFAULT 'same',
+    levelup_channel_id INTEGER,
+    achievement_mode TEXT NOT NULL DEFAULT 'same',
+    achievement_channel_id INTEGER,
+    intro_forum_id INTEGER
+);
+CREATE TABLE IF NOT EXISTS intros (
+    guild_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    nickname TEXT,
+    personality TEXT,
+    games TEXT,
+    playtime TEXT,
+    about TEXT,
+    post_channel_id INTEGER,  -- カードを投稿した場所（フォーラムならその投稿のスレッド）
+    post_message_id INTEGER,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (guild_id, user_id)
+);
+-- ピン止め: 新しいメッセージが来るたびに消して送り直し、常に一番下に置くパネル
+CREATE TABLE IF NOT EXISTS sticky_panels (
+    channel_id INTEGER PRIMARY KEY,
+    guild_id TEXT NOT NULL,
+    kind TEXT NOT NULL,       -- パネルの種類（cogs/sticky.py に登録された作り方のキー）
+    message_id INTEGER
+);
+"""
+
+# 名前 / 性格を一言で / 好きなゲーム / 遊べる時間・プレイスタイル / ひとこと
+INTRO_FIELDS = ("nickname", "personality", "games", "playtime", "about")
+
+EQUIP_COLUMNS = {"background": "bg_item_id", "font": "font_item_id", "title": "title_item_id", "color": "color_item_id"}
+RANKING_COLUMNS = ("xp", "dp", "messages", "reactions", "vc_seconds")
+
+# 運営が値を直接書き換えられる項目
+EDITABLE_COLUMNS = ("xp", "dp", "messages", "reactions", "vc_seconds", "daily_total", "daily_streak", "best_streak")
+
+# リセットできる項目 → members テーブルで初期値に戻す列（achievements / items は別テーブル）
+RESET_PARTS = {
+    "xp": ("XP・レベル", {"xp": 0}),
+    "dp": ("DP", {"dp": 0}),
+    "stats": ("統計（メッセージ・リアクション・VC時間）", {"messages": 0, "reactions": 0, "vc_seconds": 0}),
+    "daily": ("デイリー（回数・連続記録）", {"last_daily_at": None, "daily_streak": 0, "daily_total": 0, "best_streak": 0}),
+    "achievements": ("実績", {}),
+    "items": ("所持アイテム（装備も外す）", {col: None for col in EQUIP_COLUMNS.values()}),
+    "profile": ("プロフィール（一言・装備）", {"bio": None, **{col: None for col in EQUIP_COLUMNS.values()}}),
+    "intro": ("自己紹介（フォーラムの投稿は残ります）", {}),
+    "all": ("すべて（財布の作成状況も含む）", {}),
+}
+
+
+# ==========================================
+# レベル計算
+# ==========================================
+def calculate_level_from_xp(xp: int) -> int:
+    return int((max(0, xp) / config.XP_BASE) ** 0.5) + 1
+
+
+def get_base_xp_for_level(level: int) -> int:
+    return config.XP_BASE * ((level - 1) ** 2)
+
+
+def get_xp_for_next_level(level: int) -> int:
+    return get_base_xp_for_level(level + 1) - get_base_xp_for_level(level)
+
+
+def get_level_progress(xp: int):
+    """(レベル, レベル内XP, 次レベルまでの必要XP, 0.0〜1.0の進捗)"""
+    level = calculate_level_from_xp(xp)
+    xp_in_level = max(0, xp - get_base_xp_for_level(level))
+    needed = get_xp_for_next_level(level)
+    return level, xp_in_level, needed, min(1.0, xp_in_level / needed)
+
+
+def level_up_dp_reward(old_level: int, new_level: int) -> int:
+    return sum(config.LEVEL_UP_DP_BASE + lv * config.LEVEL_UP_DP_PER_LEVEL for lv in range(old_level + 1, new_level + 1))
+
+
+@dataclass
+class LevelUp:
+    user_id: str
+    old_level: int
+    new_level: int
+    dp_reward: int
+
+
+@dataclass
+class DailyResult:
+    claimed: bool
+    xp: int = 0
+    dp: int = 0
+    streak: int = 0
+    wait_seconds: int = 0
+    level_up: LevelUp = None
+
+
+@dataclass
+class PurchaseResult:
+    ok: bool
+    message: str
+    balance: int = 0
+    item: dict = field(default_factory=dict)
+
+
+def _now() -> datetime.datetime:
+    return datetime.datetime.now(datetime.timezone.utc)
+
+
+# ==========================================
+# データベース
+# ==========================================
+class EconomyDB:
+    @staticmethod
+    async def _connect():
+        path = DB_PATH
+        if os.path.dirname(path):
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+        db = await aiosqlite.connect(path)
+        db.row_factory = aiosqlite.Row
+        if path not in _initialized_paths:
+            await db.executescript(SCHEMA)
+            # 後から増えたカラムを既存DBに追加
+            async with db.execute("PRAGMA table_info(members)") as cur:
+                columns = {row[1] for row in await cur.fetchall()}
+            for column in ("daily_total", "best_streak"):
+                if column not in columns:
+                    await db.execute(f"ALTER TABLE members ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0")
+            async with db.execute("PRAGMA table_info(guild_settings)") as cur:
+                columns = {row[1] for row in await cur.fetchall()}
+            if "achievement_mode" not in columns:
+                await db.execute("ALTER TABLE guild_settings ADD COLUMN achievement_mode TEXT NOT NULL DEFAULT 'same'")
+            if "achievement_channel_id" not in columns:
+                await db.execute("ALTER TABLE guild_settings ADD COLUMN achievement_channel_id INTEGER")
+            if "intro_forum_id" not in columns:
+                await db.execute("ALTER TABLE guild_settings ADD COLUMN intro_forum_id INTEGER")
+            async with db.execute("PRAGMA table_info(intros)") as cur:
+                columns = {row[1] for row in await cur.fetchall()}
+            for column, kind in (("personality", "TEXT"), ("games", "TEXT"), ("post_channel_id", "INTEGER"), ("post_message_id", "INTEGER")):
+                if column not in columns:
+                    await db.execute(f"ALTER TABLE intros ADD COLUMN {column} {kind}")
+            await db.commit()
+            _initialized_paths.add(path)
+        return db
+
+    @staticmethod
+    async def _ensure_member(db, gid, uid):
+        await db.execute("INSERT OR IGNORE INTO members (guild_id, user_id) VALUES (?, ?)", (gid, uid))
+
+    @staticmethod
+    async def _fetch_member(db, gid, uid) -> dict:
+        await EconomyDB._ensure_member(db, gid, uid)
+        async with db.execute("SELECT * FROM members WHERE guild_id = ? AND user_id = ?", (gid, uid)) as cur:
+            return dict(await cur.fetchone())
+
+    @staticmethod
+    async def _change_dp(db, gid, uid, amount, reason) -> int:
+        """DPを増減してログに残す。残高は0未満にならない。新しい残高を返す"""
+        await EconomyDB._ensure_member(db, gid, uid)
+        await db.execute("UPDATE members SET dp = MAX(0, dp + ?) WHERE guild_id = ? AND user_id = ?", (amount, gid, uid))
+        async with db.execute("SELECT dp FROM members WHERE guild_id = ? AND user_id = ?", (gid, uid)) as cur:
+            balance = (await cur.fetchone())[0]
+        if amount:
+            await db.execute(
+                "INSERT INTO dp_ledger (guild_id, user_id, amount, balance, reason, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                (gid, uid, amount, balance, reason, _now().isoformat())
+            )
+        return balance
+
+    @staticmethod
+    async def _grant_xp(db, gid, uid, amount, dp_amount=0, reason="activity"):
+        """XP（と財布持ちならDP）を付与。レベルが上がったら LevelUp を返す"""
+        member = await EconomyDB._fetch_member(db, gid, uid)
+        old_level = calculate_level_from_xp(member["xp"])
+        new_level = calculate_level_from_xp(member["xp"] + amount)
+        await db.execute("UPDATE members SET xp = MAX(0, xp + ?) WHERE guild_id = ? AND user_id = ?", (amount, gid, uid))
+
+        if not member["wallet"]:
+            dp_amount = 0
+        reward = level_up_dp_reward(old_level, new_level) if member["wallet"] else 0
+        if dp_amount:
+            await EconomyDB._change_dp(db, gid, uid, dp_amount, reason)
+        if reward:
+            await EconomyDB._change_dp(db, gid, uid, reward, f"level_up:{new_level}")
+        if new_level > old_level:
+            return LevelUp(uid, old_level, new_level, reward)
+        return None
+
+    # --- 取得 ---
+    @staticmethod
+    async def get_member(gid, uid) -> dict:
+        db = await EconomyDB._connect()
+        try:
+            member = await EconomyDB._fetch_member(db, str(gid), str(uid))
+            await db.commit()
+            return member
+        finally:
+            await db.close()
+
+    @staticmethod
+    async def get_rank(gid, uid, column="xp") -> int:
+        if column not in RANKING_COLUMNS:
+            raise ValueError(column)
+        db = await EconomyDB._connect()
+        try:
+            member = await EconomyDB._fetch_member(db, str(gid), str(uid))
+            async with db.execute(
+                f"SELECT COUNT(*) FROM members WHERE guild_id = ? AND {column} > ?", (str(gid), member[column])
+            ) as cur:
+                return (await cur.fetchone())[0] + 1
+        finally:
+            await db.close()
+
+    @staticmethod
+    async def count_ranked(gid, column, wallet_only=False) -> int:
+        """ランキングに載っている人数（その項目が0より大きい人）"""
+        if column not in RANKING_COLUMNS:
+            raise ValueError(column)
+        where = " AND wallet = 1" if wallet_only else ""
+        db = await EconomyDB._connect()
+        try:
+            async with db.execute(f"SELECT COUNT(*) FROM members WHERE guild_id = ? AND {column} > 0{where}", (str(gid),)) as cur:
+                return (await cur.fetchone())[0]
+        finally:
+            await db.close()
+
+    @staticmethod
+    async def get_top(gid, column, limit=50, wallet_only=False):
+        if column not in RANKING_COLUMNS:
+            raise ValueError(column)
+        where = " AND wallet = 1" if wallet_only else ""
+        db = await EconomyDB._connect()
+        try:
+            async with db.execute(
+                f"SELECT user_id, {column} AS value FROM members WHERE guild_id = ?{where} AND {column} > 0 ORDER BY {column} DESC LIMIT ?",
+                (str(gid), limit)
+            ) as cur:
+                return [dict(r) for r in await cur.fetchall()]
+        finally:
+            await db.close()
+
+    # --- 活動記録 ---
+    @staticmethod
+    async def record_message(gid, uid, now_ts: float):
+        gid, uid = str(gid), str(uid)
+        db = await EconomyDB._connect()
+        try:
+            member = await EconomyDB._fetch_member(db, gid, uid)
+            await db.execute("UPDATE members SET messages = messages + 1 WHERE guild_id = ? AND user_id = ?", (gid, uid))
+            level_up = None
+            if now_ts - member["last_xp_message_at"] >= config.MESSAGE_XP_COOLDOWN:
+                await db.execute("UPDATE members SET last_xp_message_at = ? WHERE guild_id = ? AND user_id = ?", (now_ts, gid, uid))
+                level_up = await EconomyDB._grant_xp(db, gid, uid, config.XP_PER_MESSAGE, config.DP_PER_MESSAGE, "message")
+            await db.commit()
+            return level_up
+        finally:
+            await db.close()
+
+    @staticmethod
+    async def record_reaction(gid, uid, now_ts: float):
+        gid, uid = str(gid), str(uid)
+        db = await EconomyDB._connect()
+        try:
+            member = await EconomyDB._fetch_member(db, gid, uid)
+            await db.execute("UPDATE members SET reactions = reactions + 1 WHERE guild_id = ? AND user_id = ?", (gid, uid))
+            level_up = None
+            if now_ts - member["last_xp_reaction_at"] >= config.REACTION_XP_COOLDOWN:
+                await db.execute("UPDATE members SET last_xp_reaction_at = ? WHERE guild_id = ? AND user_id = ?", (now_ts, gid, uid))
+                level_up = await EconomyDB._grant_xp(db, gid, uid, config.XP_PER_REACTION, 0, "reaction")
+            await db.commit()
+            return level_up
+        finally:
+            await db.close()
+
+    @staticmethod
+    async def record_vc_minute(gid, user_ids, minute_counter: int):
+        """VCにいるメンバーに1分ぶんの時間とXPを加算。DPは数分に1回"""
+        gid = str(gid)
+        dp_amount, every = config.DP_PER_VC_MINUTES
+        give_dp = minute_counter % every == 0
+        level_ups = []
+        db = await EconomyDB._connect()
+        try:
+            for uid in map(str, user_ids):
+                await EconomyDB._ensure_member(db, gid, uid)
+                await db.execute("UPDATE members SET vc_seconds = vc_seconds + 60 WHERE guild_id = ? AND user_id = ?", (gid, uid))
+                lu = await EconomyDB._grant_xp(db, gid, uid, config.XP_PER_VC_MINUTE, dp_amount if give_dp else 0, "vc")
+                if lu:
+                    level_ups.append(lu)
+            await db.commit()
+            return level_ups
+        finally:
+            await db.close()
+
+    # --- XP / DP 操作 ---
+    @staticmethod
+    async def grant_xp(gid, uid, amount, reason="admin"):
+        db = await EconomyDB._connect()
+        try:
+            lu = await EconomyDB._grant_xp(db, str(gid), str(uid), amount, 0, reason)
+            await db.commit()
+            return lu
+        finally:
+            await db.close()
+
+    @staticmethod
+    async def adjust_dp(gid, uid, amount, reason="adjust") -> int:
+        db = await EconomyDB._connect()
+        try:
+            balance = await EconomyDB._change_dp(db, str(gid), str(uid), int(amount), reason)
+            await db.commit()
+            return balance
+        finally:
+            await db.close()
+
+    @staticmethod
+    async def spend_dp(gid, uid, amount, reason) -> bool:
+        """残高が足りるときだけ引き落とす"""
+        gid, uid = str(gid), str(uid)
+        db = await EconomyDB._connect()
+        try:
+            await db.execute("BEGIN IMMEDIATE")
+            member = await EconomyDB._fetch_member(db, gid, uid)
+            if member["dp"] < amount:
+                await db.rollback()
+                return False
+            await EconomyDB._change_dp(db, gid, uid, -amount, reason)
+            await db.commit()
+            return True
+        finally:
+            await db.close()
+
+    @staticmethod
+    async def set_dp_bulk(gid, uids, amount, mode, reason="admin"):
+        gid = str(gid)
+        db = await EconomyDB._connect()
+        try:
+            for uid in map(str, uids):
+                member = await EconomyDB._fetch_member(db, gid, uid)
+                if mode == "add":
+                    delta = amount
+                elif mode == "remove":
+                    delta = -amount
+                else:
+                    delta = amount - member["dp"]
+                await EconomyDB._change_dp(db, gid, uid, delta, f"{reason}:{mode}")
+            await db.commit()
+        finally:
+            await db.close()
+
+    # --- 財布 ---
+    @staticmethod
+    async def create_wallet(gid, uid) -> bool:
+        gid, uid = str(gid), str(uid)
+        db = await EconomyDB._connect()
+        try:
+            member = await EconomyDB._fetch_member(db, gid, uid)
+            if member["wallet"]:
+                return False
+            await db.execute("UPDATE members SET wallet = 1 WHERE guild_id = ? AND user_id = ?", (gid, uid))
+            await EconomyDB._change_dp(db, gid, uid, config.WALLET_START_BONUS, "wallet_bonus")
+            await db.commit()
+            return True
+        finally:
+            await db.close()
+
+    @staticmethod
+    async def delete_wallet(gid, uid):
+        gid, uid = str(gid), str(uid)
+        db = await EconomyDB._connect()
+        try:
+            member = await EconomyDB._fetch_member(db, gid, uid)
+            await EconomyDB._change_dp(db, gid, uid, -member["dp"], "wallet_delete")
+            await db.execute("UPDATE members SET wallet = 0 WHERE guild_id = ? AND user_id = ?", (gid, uid))
+            await db.commit()
+        finally:
+            await db.close()
+
+    # --- デイリー ---
+    @staticmethod
+    async def claim_daily(gid, uid, now: datetime.datetime = None) -> DailyResult:
+        gid, uid = str(gid), str(uid)
+        now = now or _now()
+        db = await EconomyDB._connect()
+        try:
+            await db.execute("BEGIN IMMEDIATE")
+            member = await EconomyDB._fetch_member(db, gid, uid)
+            streak = 1
+            if member["last_daily_at"]:
+                last = datetime.datetime.fromisoformat(member["last_daily_at"])
+                elapsed = (now - last).total_seconds()
+                cooldown = config.DAILY_COOLDOWN_HOURS * 3600
+                if elapsed < cooldown:
+                    await db.rollback()
+                    return DailyResult(False, wait_seconds=int(cooldown - elapsed))
+                if elapsed < config.DAILY_STREAK_RESET_HOURS * 3600:
+                    streak = member["daily_streak"] + 1
+
+            xp = random.randint(*config.DAILY_XP_RANGE)
+            dp = 0
+            if member["wallet"]:
+                dp = config.DAILY_DP + config.DAILY_STREAK_BONUS * min(streak - 1, config.DAILY_STREAK_BONUS_CAP)
+            await db.execute(
+                "UPDATE members SET last_daily_at = ?, daily_streak = ?, daily_total = daily_total + 1, "
+                "best_streak = MAX(best_streak, ?) WHERE guild_id = ? AND user_id = ?",
+                (now.isoformat(), streak, streak, gid, uid)
+            )
+            level_up = await EconomyDB._grant_xp(db, gid, uid, xp, dp, "daily")
+            await db.commit()
+            return DailyResult(True, xp=xp, dp=dp, streak=streak, level_up=level_up)
+        finally:
+            await db.close()
+
+    # --- プロフィール ---
+    @staticmethod
+    async def set_bio(gid, uid, bio):
+        gid, uid = str(gid), str(uid)
+        db = await EconomyDB._connect()
+        try:
+            await EconomyDB._ensure_member(db, gid, uid)
+            await db.execute("UPDATE members SET bio = ? WHERE guild_id = ? AND user_id = ?", (bio, gid, uid))
+            await db.commit()
+        finally:
+            await db.close()
+
+    # --- 自己紹介 ---
+    @staticmethod
+    async def get_intro(gid, uid) -> dict:
+        db = await EconomyDB._connect()
+        try:
+            async with db.execute("SELECT * FROM intros WHERE guild_id = ? AND user_id = ?", (str(gid), str(uid))) as cur:
+                row = await cur.fetchone()
+            return dict(row) if row else None
+        finally:
+            await db.close()
+
+    @staticmethod
+    async def save_intro(gid, uid, **values):
+        """自己紹介の内容を保存（INTRO_FIELDS のみ）"""
+        values = {k: (v or None) for k, v in values.items() if k in INTRO_FIELDS}
+        now = _now().isoformat()
+        gid, uid = str(gid), str(uid)
+        db = await EconomyDB._connect()
+        try:
+            await db.execute(
+                "INSERT OR IGNORE INTO intros (guild_id, user_id, created_at, updated_at) VALUES (?, ?, ?, ?)",
+                (gid, uid, now, now)
+            )
+            sets = ", ".join(f"{k} = ?" for k in values)
+            await db.execute(
+                f"UPDATE intros SET {sets}{', ' if sets else ''}updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                (*values.values(), now, gid, uid)
+            )
+            await db.commit()
+        finally:
+            await db.close()
+
+    @staticmethod
+    async def set_intro_post(gid, uid, channel_id, message_id):
+        db = await EconomyDB._connect()
+        try:
+            await db.execute("UPDATE intros SET post_channel_id = ?, post_message_id = ? WHERE guild_id = ? AND user_id = ?",
+                             (channel_id, message_id, str(gid), str(uid)))
+            await db.commit()
+        finally:
+            await db.close()
+
+    @staticmethod
+    async def delete_intro(gid, uid):
+        """自己紹介の内容と投稿の記録を消す（解除済みの実績はそのまま）"""
+        db = await EconomyDB._connect()
+        try:
+            await db.execute("DELETE FROM intros WHERE guild_id = ? AND user_id = ?", (str(gid), str(uid)))
+            await db.commit()
+        finally:
+            await db.close()
+
+    @staticmethod
+    async def set_intro_forum(gid, forum_id):
+        """自己紹介カードを投稿するチャンネル（フォーラムまたはテキストチャンネル）"""
+        db = await EconomyDB._connect()
+        try:
+            await db.execute("INSERT OR IGNORE INTO guild_settings (guild_id) VALUES (?)", (str(gid),))
+            await db.execute("UPDATE guild_settings SET intro_forum_id = ? WHERE guild_id = ?", (forum_id, str(gid)))
+            await db.commit()
+        finally:
+            await db.close()
+
+    # --- ピン止め ---
+    @staticmethod
+    async def get_sticky_panels() -> list[dict]:
+        db = await EconomyDB._connect()
+        try:
+            async with db.execute("SELECT * FROM sticky_panels") as cur:
+                return [dict(row) for row in await cur.fetchall()]
+        finally:
+            await db.close()
+
+    @staticmethod
+    async def save_sticky_panel(channel_id, gid, kind, message_id):
+        db = await EconomyDB._connect()
+        try:
+            await db.execute("INSERT OR REPLACE INTO sticky_panels (channel_id, guild_id, kind, message_id) VALUES (?, ?, ?, ?)",
+                             (channel_id, str(gid), kind, message_id))
+            await db.commit()
+        finally:
+            await db.close()
+
+    @staticmethod
+    async def delete_sticky_panel(channel_id):
+        db = await EconomyDB._connect()
+        try:
+            await db.execute("DELETE FROM sticky_panels WHERE channel_id = ?", (channel_id,))
+            await db.commit()
+        finally:
+            await db.close()
+
+    # --- 実績 ---
+    @staticmethod
+    async def unlock_achievement(gid, uid, ach_id) -> bool:
+        db = await EconomyDB._connect()
+        try:
+            cur = await db.execute(
+                "INSERT OR IGNORE INTO achievements (guild_id, user_id, ach_id, unlocked_at) VALUES (?, ?, ?, ?)",
+                (str(gid), str(uid), ach_id, _now().isoformat())
+            )
+            await db.commit()
+            return cur.rowcount > 0
+        finally:
+            await db.close()
+
+    @staticmethod
+    async def get_unlocked(gid, uid) -> dict:
+        """{実績ID: 解除日時(ISO文字列)}"""
+        db = await EconomyDB._connect()
+        try:
+            async with db.execute("SELECT ach_id, unlocked_at FROM achievements WHERE guild_id = ? AND user_id = ?", (str(gid), str(uid))) as cur:
+                return {r[0]: r[1] for r in await cur.fetchall()}
+        finally:
+            await db.close()
+
+    @staticmethod
+    async def achievement_rates(gid):
+        """({実績ID: 達成人数}, サーバーの記録対象人数)"""
+        db = await EconomyDB._connect()
+        try:
+            async with db.execute("SELECT ach_id, COUNT(*) FROM achievements WHERE guild_id = ? GROUP BY ach_id", (str(gid),)) as cur:
+                counts = {r[0]: r[1] for r in await cur.fetchall()}
+            async with db.execute("SELECT COUNT(*) FROM members WHERE guild_id = ?", (str(gid),)) as cur:
+                total = (await cur.fetchone())[0]
+            return counts, total
+        finally:
+            await db.close()
+
+    @staticmethod
+    async def count_ledger(gid, uid, reason_like: str) -> int:
+        """DP履歴のうち理由が条件に合う件数（購入回数・予想の参加/的中回数など）"""
+        db = await EconomyDB._connect()
+        try:
+            async with db.execute(
+                "SELECT COUNT(*) FROM dp_ledger WHERE guild_id = ? AND user_id = ? AND reason LIKE ?",
+                (str(gid), str(uid), reason_like)
+            ) as cur:
+                return (await cur.fetchone())[0]
+        finally:
+            await db.close()
+
+    @staticmethod
+    async def ensure_reward_item(gid, kind, name, value=None, description="実績の報酬（非売品）") -> int:
+        """実績報酬用の非売品アイテムを取得（なければ作成）"""
+        db = await EconomyDB._connect()
+        try:
+            async with db.execute(
+                "SELECT id FROM shop_items WHERE guild_id = ? AND kind = ? AND name = ? AND active = 0 AND description = ?",
+                (str(gid), kind, name, description)
+            ) as cur:
+                row = await cur.fetchone()
+            if row:
+                return row[0]
+            cur = await db.execute(
+                "INSERT INTO shop_items (guild_id, kind, name, description, price, value, active, created_at) VALUES (?, ?, ?, ?, 0, ?, 0, ?)",
+                (str(gid), kind, name, description, value, _now().isoformat())
+            )
+            await db.commit()
+            return cur.lastrowid
+        finally:
+            await db.close()
+
+    # --- サーバー設定 ---
+    @staticmethod
+    async def get_settings(gid) -> dict:
+        db = await EconomyDB._connect()
+        try:
+            await db.execute("INSERT OR IGNORE INTO guild_settings (guild_id) VALUES (?)", (str(gid),))
+            await db.commit()
+            async with db.execute("SELECT * FROM guild_settings WHERE guild_id = ?", (str(gid),)) as cur:
+                return dict(await cur.fetchone())
+        finally:
+            await db.close()
+
+    @staticmethod
+    async def set_notify_mode(gid, target, mode, channel_id=None):
+        """通知の送り先を設定。target は "levelup" または "achievement"、mode は same / channel / off"""
+        if target not in ("levelup", "achievement"):
+            raise ValueError(target)
+        db = await EconomyDB._connect()
+        try:
+            await db.execute("INSERT OR IGNORE INTO guild_settings (guild_id) VALUES (?)", (str(gid),))
+            await db.execute(
+                f"UPDATE guild_settings SET {target}_mode = ?, {target}_channel_id = ? WHERE guild_id = ?",
+                (mode, channel_id, str(gid))
+            )
+            await db.commit()
+        finally:
+            await db.close()
+
+    @staticmethod
+    async def set_levelup_mode(gid, mode, channel_id=None):
+        await EconomyDB.set_notify_mode(gid, "levelup", mode, channel_id)
+
+    # --- ショップ ---
+    @staticmethod
+    async def add_item(gid, kind, name, price, description=None, asset_path=None, value=None) -> int:
+        if kind not in config.ITEM_KINDS:
+            raise ValueError(kind)
+        db = await EconomyDB._connect()
+        try:
+            cur = await db.execute(
+                "INSERT INTO shop_items (guild_id, kind, name, description, price, asset_path, value, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (str(gid), kind, name, description, int(price), asset_path, value, _now().isoformat())
+            )
+            await db.commit()
+            return cur.lastrowid
+        finally:
+            await db.close()
+
+    @staticmethod
+    async def update_item(gid, item_id, **fields):
+        allowed = {k: v for k, v in fields.items() if k in ("name", "description", "price", "active", "asset_path", "value") and v is not None}
+        if not allowed:
+            return
+        sets = ", ".join(f"{k} = ?" for k in allowed)
+        db = await EconomyDB._connect()
+        try:
+            await db.execute(f"UPDATE shop_items SET {sets} WHERE guild_id = ? AND id = ?", (*allowed.values(), str(gid), int(item_id)))
+            await db.commit()
+        finally:
+            await db.close()
+
+    @staticmethod
+    async def get_item(gid, item_id):
+        if item_id is None:
+            return None
+        db = await EconomyDB._connect()
+        try:
+            async with db.execute("SELECT * FROM shop_items WHERE guild_id = ? AND id = ?", (str(gid), int(item_id))) as cur:
+                row = await cur.fetchone()
+                return dict(row) if row else None
+        finally:
+            await db.close()
+
+    @staticmethod
+    async def list_items(gid, kind=None, active_only=True):
+        query = "SELECT * FROM shop_items WHERE guild_id = ?"
+        params = [str(gid)]
+        if kind:
+            query += " AND kind = ?"
+            params.append(kind)
+        if active_only:
+            query += " AND active = 1"
+        query += " ORDER BY kind, price, id"
+        db = await EconomyDB._connect()
+        try:
+            async with db.execute(query, params) as cur:
+                return [dict(r) for r in await cur.fetchall()]
+        finally:
+            await db.close()
+
+    @staticmethod
+    async def owned_item_ids(gid, uid) -> set:
+        db = await EconomyDB._connect()
+        try:
+            async with db.execute("SELECT item_id FROM inventory WHERE guild_id = ? AND user_id = ?", (str(gid), str(uid))) as cur:
+                return {r[0] for r in await cur.fetchall()}
+        finally:
+            await db.close()
+
+    @staticmethod
+    async def purchase(gid, uid, item_id) -> PurchaseResult:
+        gid, uid = str(gid), str(uid)
+        db = await EconomyDB._connect()
+        try:
+            await db.execute("BEGIN IMMEDIATE")
+            async with db.execute("SELECT * FROM shop_items WHERE guild_id = ? AND id = ?", (gid, int(item_id))) as cur:
+                row = await cur.fetchone()
+            if not row or not row["active"]:
+                await db.rollback()
+                return PurchaseResult(False, "このアイテムは販売されていません。")
+            item = dict(row)
+            member = await EconomyDB._fetch_member(db, gid, uid)
+            if not member["wallet"]:
+                await db.rollback()
+                return PurchaseResult(False, "財布を作成していないため購入できません。", item=item)
+            async with db.execute("SELECT 1 FROM inventory WHERE guild_id = ? AND user_id = ? AND item_id = ?", (gid, uid, item["id"])) as cur:
+                if await cur.fetchone():
+                    await db.rollback()
+                    return PurchaseResult(False, "すでに所持しています。", member["dp"], item)
+            if member["dp"] < item["price"]:
+                await db.rollback()
+                return PurchaseResult(False, f"DPが足りません（あと {item['price'] - member['dp']} DP）。", member["dp"], item)
+            balance = await EconomyDB._change_dp(db, gid, uid, -item["price"], f"purchase:{item['id']}")
+            await db.execute(
+                "INSERT INTO inventory (guild_id, user_id, item_id, acquired_at) VALUES (?, ?, ?, ?)",
+                (gid, uid, item["id"], _now().isoformat())
+            )
+            await db.commit()
+            return PurchaseResult(True, "購入しました！", balance, item)
+        finally:
+            await db.close()
+
+    @staticmethod
+    async def give_item(gid, uid, item_id) -> bool:
+        db = await EconomyDB._connect()
+        try:
+            cur = await db.execute(
+                "INSERT OR IGNORE INTO inventory (guild_id, user_id, item_id, acquired_at) VALUES (?, ?, ?, ?)",
+                (str(gid), str(uid), int(item_id), _now().isoformat())
+            )
+            await db.commit()
+            return cur.rowcount > 0
+        finally:
+            await db.close()
+
+    # --- 運営によるデータ管理 ---
+    @staticmethod
+    async def set_member_value(gid, uid, column, value, admin_id=None) -> int:
+        """値を直接書き換える（レベルアップ報酬などは発生しない）。変更前の値を返す"""
+        if column not in EDITABLE_COLUMNS:
+            raise ValueError(column)
+        gid, uid = str(gid), str(uid)
+        value = max(0, int(value))
+        db = await EconomyDB._connect()
+        try:
+            member = await EconomyDB._fetch_member(db, gid, uid)
+            old = member[column]
+            if column == "dp":
+                await EconomyDB._change_dp(db, gid, uid, value - old, f"admin_set:{admin_id}")
+            else:
+                await db.execute(f"UPDATE members SET {column} = ? WHERE guild_id = ? AND user_id = ?", (value, gid, uid))
+            await db.commit()
+            return old
+        finally:
+            await db.close()
+
+    @staticmethod
+    async def reset_member(gid, uid, part, admin_id=None):
+        """1人分のデータを項目ごとに初期化する"""
+        if part not in RESET_PARTS:
+            raise ValueError(part)
+        gid, uid = str(gid), str(uid)
+        db = await EconomyDB._connect()
+        try:
+            await EconomyDB._ensure_member(db, gid, uid)
+            if part == "all":
+                member = await EconomyDB._fetch_member(db, gid, uid)
+                if member["dp"]:
+                    await EconomyDB._change_dp(db, gid, uid, -member["dp"], f"admin_reset:{admin_id}")
+                await db.execute("DELETE FROM members WHERE guild_id = ? AND user_id = ?", (gid, uid))
+            if part in ("achievements", "all"):
+                await db.execute("DELETE FROM achievements WHERE guild_id = ? AND user_id = ?", (gid, uid))
+            if part in ("items", "all"):
+                await db.execute("DELETE FROM inventory WHERE guild_id = ? AND user_id = ?", (gid, uid))
+            if part in ("intro", "all"):
+                await db.execute("DELETE FROM intros WHERE guild_id = ? AND user_id = ?", (gid, uid))
+            if part == "dp":
+                member = await EconomyDB._fetch_member(db, gid, uid)
+                await EconomyDB._change_dp(db, gid, uid, -member["dp"], f"admin_reset:{admin_id}")
+            elif RESET_PARTS[part][1]:
+                columns = RESET_PARTS[part][1]
+                sets = ", ".join(f"{c} = ?" for c in columns)
+                await db.execute(f"UPDATE members SET {sets} WHERE guild_id = ? AND user_id = ?", (*columns.values(), gid, uid))
+            await db.commit()
+        finally:
+            await db.close()
+
+    @staticmethod
+    async def reset_guild(gid, part) -> int:
+        """サーバー全員のデータを項目ごとに初期化する。対象になったメンバー数を返す"""
+        if part not in RESET_PARTS:
+            raise ValueError(part)
+        gid = str(gid)
+        db = await EconomyDB._connect()
+        try:
+            async with db.execute("SELECT COUNT(*) FROM members WHERE guild_id = ?", (gid,)) as cur:
+                count = (await cur.fetchone())[0]
+            if part in ("achievements", "all"):
+                await db.execute("DELETE FROM achievements WHERE guild_id = ?", (gid,))
+            if part in ("items", "all"):
+                await db.execute("DELETE FROM inventory WHERE guild_id = ?", (gid,))
+            if part in ("intro", "all"):
+                await db.execute("DELETE FROM intros WHERE guild_id = ?", (gid,))
+            if part == "all":
+                await db.execute("DELETE FROM members WHERE guild_id = ?", (gid,))
+            elif RESET_PARTS[part][1]:
+                columns = RESET_PARTS[part][1]
+                sets = ", ".join(f"{c} = ?" for c in columns)
+                await db.execute(f"UPDATE members SET {sets} WHERE guild_id = ?", (*columns.values(), gid))
+            await db.commit()
+            return count
+        finally:
+            await db.close()
+
+    @staticmethod
+    async def revoke_achievement(gid, uid, ach_id) -> bool:
+        """実績の解除を取り消す（受け取った報酬はそのまま）"""
+        db = await EconomyDB._connect()
+        try:
+            cur = await db.execute("DELETE FROM achievements WHERE guild_id = ? AND user_id = ? AND ach_id = ?", (str(gid), str(uid), ach_id))
+            await db.commit()
+            return cur.rowcount > 0
+        finally:
+            await db.close()
+
+    @staticmethod
+    async def remove_item(gid, uid, item_id) -> bool:
+        """所持アイテムを没収する。装備中なら外す"""
+        gid, uid, item_id = str(gid), str(uid), int(item_id)
+        db = await EconomyDB._connect()
+        try:
+            cur = await db.execute("DELETE FROM inventory WHERE guild_id = ? AND user_id = ? AND item_id = ?", (gid, uid, item_id))
+            for column in EQUIP_COLUMNS.values():
+                await db.execute(f"UPDATE members SET {column} = NULL WHERE guild_id = ? AND user_id = ? AND {column} = ?", (gid, uid, item_id))
+            await db.commit()
+            return cur.rowcount > 0
+        finally:
+            await db.close()
+
+    @staticmethod
+    async def log_admin(gid, admin_id, target_id, action, detail=None):
+        db = await EconomyDB._connect()
+        try:
+            await db.execute(
+                "INSERT INTO admin_log (guild_id, admin_id, target_id, action, detail, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                (str(gid), str(admin_id), str(target_id) if target_id else None, action, detail, _now().isoformat())
+            )
+            await db.commit()
+        finally:
+            await db.close()
+
+    @staticmethod
+    async def get_admin_log(gid, target_id=None, limit=15):
+        query = "SELECT * FROM admin_log WHERE guild_id = ?"
+        params = [str(gid)]
+        if target_id:
+            query += " AND target_id = ?"
+            params.append(str(target_id))
+        query += " ORDER BY id DESC LIMIT ?"
+        params.append(limit)
+        db = await EconomyDB._connect()
+        try:
+            async with db.execute(query, params) as cur:
+                return [dict(r) for r in await cur.fetchall()]
+        finally:
+            await db.close()
+
+    # --- Webダッシュボード用の読み取り ---
+    @staticmethod
+    async def list_members(gid) -> list[dict]:
+        """サーバーの記録があるメンバー全員（実績の解除数つき）"""
+        db = await EconomyDB._connect()
+        try:
+            async with db.execute(
+                "SELECT m.*, (SELECT COUNT(*) FROM achievements a WHERE a.guild_id = m.guild_id AND a.user_id = m.user_id) AS achievements "
+                "FROM members m WHERE m.guild_id = ?", (str(gid),)
+            ) as cur:
+                return [dict(r) for r in await cur.fetchall()]
+        finally:
+            await db.close()
+
+    @staticmethod
+    async def get_ledger(gid, uid, limit=60, exclude=("message", "reaction", "vc")) -> list[dict]:
+        """DPの増減の記録（新しい順）。チャット・VCなど細かく積み上がるものは exclude で除く"""
+        query = "SELECT * FROM dp_ledger WHERE guild_id = ? AND user_id = ?"
+        params = [str(gid), str(uid)]
+        if exclude:
+            query += f" AND reason NOT IN ({', '.join('?' * len(exclude))})"
+            params += list(exclude)
+        query += " ORDER BY id DESC LIMIT ?"
+        params.append(limit)
+        db = await EconomyDB._connect()
+        try:
+            async with db.execute(query, params) as cur:
+                return [dict(r) for r in await cur.fetchall()]
+        finally:
+            await db.close()
+
+    @staticmethod
+    async def get_inventory(gid, uid) -> list[dict]:
+        """所持アイテム（入手日時つき・新しい順）"""
+        db = await EconomyDB._connect()
+        try:
+            async with db.execute(
+                "SELECT i.item_id, i.acquired_at, s.kind, s.name FROM inventory i LEFT JOIN shop_items s ON s.id = i.item_id "
+                "WHERE i.guild_id = ? AND i.user_id = ? ORDER BY i.acquired_at DESC", (str(gid), str(uid))
+            ) as cur:
+                return [dict(r) for r in await cur.fetchall()]
+        finally:
+            await db.close()
+
+    @staticmethod
+    async def equip(gid, uid, kind, item_id):
+        """item_id=None でデフォルトに戻す。所持チェックは呼び出し側で行う"""
+        column = EQUIP_COLUMNS[kind]
+        gid, uid = str(gid), str(uid)
+        db = await EconomyDB._connect()
+        try:
+            await EconomyDB._ensure_member(db, gid, uid)
+            await db.execute(f"UPDATE members SET {column} = ? WHERE guild_id = ? AND user_id = ?", (item_id, gid, uid))
+            await db.commit()
+        finally:
+            await db.close()

@@ -1,0 +1,120 @@
+import os
+import sys
+import asyncio
+import datetime
+
+sys.path.append(os.path.dirname(os.path.dirname(__file__)))
+
+from economy import config
+import economy.db as edb
+from economy.db import EconomyDB, calculate_level_from_xp, get_xp_for_next_level, level_up_dp_reward
+
+
+def use_temp_db(tmp_path):
+    edb.DB_PATH = str(tmp_path / "economy.db")
+
+
+def test_level_progress():
+    assert calculate_level_from_xp(0) == 1
+    assert calculate_level_from_xp(99) == 1
+    assert calculate_level_from_xp(100) == 2
+    assert calculate_level_from_xp(400) == 3
+    assert get_xp_for_next_level(1) == 100
+    assert get_xp_for_next_level(2) == 300
+    assert level_up_dp_reward(1, 3) == (50 + 20) + (50 + 30)
+
+
+def test_wallet_and_adjust_dp(tmp_path):
+    use_temp_db(tmp_path)
+
+    async def run():
+        assert await EconomyDB.create_wallet("g", "u") is True
+        assert await EconomyDB.create_wallet("g", "u") is False
+        assert (await EconomyDB.get_member("g", "u"))["dp"] == config.WALLET_START_BONUS
+        assert await EconomyDB.adjust_dp("g", "u", -200) == 800
+        assert await EconomyDB.adjust_dp("g", "u", -5000) == 0  # 0未満にならない
+        assert await EconomyDB.spend_dp("g", "u", 1, "test") is False
+        await EconomyDB.adjust_dp("g", "u", 300)
+        assert await EconomyDB.spend_dp("g", "u", 300, "test") is True
+
+    asyncio.run(run())
+
+
+def test_message_cooldown_and_wallet_only_dp(tmp_path):
+    use_temp_db(tmp_path)
+
+    async def run():
+        await EconomyDB.record_message("g", "a", 1000.0)
+        await EconomyDB.record_message("g", "a", 1010.0)  # クールダウン中
+        a = await EconomyDB.get_member("g", "a")
+        assert a["messages"] == 2
+        assert a["xp"] == config.XP_PER_MESSAGE
+        assert a["dp"] == 0  # 財布なし
+
+        await EconomyDB.create_wallet("g", "b")
+        await EconomyDB.record_message("g", "b", 1000.0)
+        b = await EconomyDB.get_member("g", "b")
+        assert b["dp"] == config.WALLET_START_BONUS + config.DP_PER_MESSAGE
+
+    asyncio.run(run())
+
+
+def test_level_up_reward(tmp_path):
+    use_temp_db(tmp_path)
+
+    async def run():
+        await EconomyDB.create_wallet("g", "u")
+        lu = await EconomyDB.grant_xp("g", "u", 100)
+        assert lu.old_level == 1 and lu.new_level == 2 and lu.dp_reward == 70
+        assert (await EconomyDB.get_member("g", "u"))["dp"] == config.WALLET_START_BONUS + 70
+
+        lu = await EconomyDB.grant_xp("g", "nowallet", 100)
+        assert lu.new_level == 2 and lu.dp_reward == 0
+
+    asyncio.run(run())
+
+
+def test_daily_streak(tmp_path):
+    use_temp_db(tmp_path)
+    t0 = datetime.datetime(2026, 11, 1, 12, tzinfo=datetime.timezone.utc)
+
+    async def run():
+        await EconomyDB.create_wallet("g", "u")
+        r1 = await EconomyDB.claim_daily("g", "u", t0)
+        assert r1.claimed and r1.streak == 1 and r1.dp == config.DAILY_DP
+        r2 = await EconomyDB.claim_daily("g", "u", t0 + datetime.timedelta(hours=5))
+        assert not r2.claimed and r2.wait_seconds > 0
+        r3 = await EconomyDB.claim_daily("g", "u", t0 + datetime.timedelta(hours=25))
+        assert r3.claimed and r3.streak == 2 and r3.dp == config.DAILY_DP + config.DAILY_STREAK_BONUS
+        r4 = await EconomyDB.claim_daily("g", "u", t0 + datetime.timedelta(hours=25 + 49))
+        assert r4.claimed and r4.streak == 1
+
+    asyncio.run(run())
+
+
+def test_purchase_and_equip(tmp_path):
+    use_temp_db(tmp_path)
+
+    async def run():
+        item_id = await EconomyDB.add_item("g", "title", "クラッチキング", 600, value="クラッチキング")
+        r = await EconomyDB.purchase("g", "u", item_id)
+        assert not r.ok  # 財布なし
+
+        await EconomyDB.create_wallet("g", "u")
+        r = await EconomyDB.purchase("g", "u", item_id)
+        assert r.ok and r.balance == config.WALLET_START_BONUS - 600
+        r = await EconomyDB.purchase("g", "u", item_id)
+        assert not r.ok  # 所持済み
+
+        expensive = await EconomyDB.add_item("g", "color", "ゴールド", 99999, value="#FFC94A")
+        r = await EconomyDB.purchase("g", "u", expensive)
+        assert not r.ok and (await EconomyDB.get_member("g", "u"))["dp"] == 400
+
+        await EconomyDB.equip("g", "u", "title", item_id)
+        assert (await EconomyDB.get_member("g", "u"))["title_item_id"] == item_id
+        assert await EconomyDB.owned_item_ids("g", "u") == {item_id}
+
+        await EconomyDB.update_item("g", item_id, active=0)
+        assert not (await EconomyDB.purchase("g", "other", item_id)).ok
+
+    asyncio.run(run())

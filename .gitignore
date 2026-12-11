@@ -1,0 +1,20 @@
+# --- 秘密の値（トークン・APIキー）。絶対に公開しない ---
+.env
+
+# --- メンバーのデータ・動いているあいだに変わる設定（サーバーごとに違う） ---
+data/*.db
+data/*.json
+data/*.bak
+data/shop/
+*.db
+tailscale/state/
+
+# --- 再配布できるか分からない素材（公開リポジトリに置かない） ---
+# フォントはライセンスを確認してから。BOTを動かすときは data/font.ttf を自分で置く
+data/font.ttf
+
+# --- Python ---
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
