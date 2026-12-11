@@ -7,7 +7,7 @@ from discord import app_commands
 from discord.ext import commands
 
 from economy import achievements as ach_mod
-from economy import config
+from economy import config, settings
 from economy.achievement_render import CategorySummary, Entry, render_board, render_list, render_unlock, run
 from economy.achievements import ACHIEVEMENT_MAP, ACHIEVEMENTS, CATEGORIES, CATEGORY_MAP, MANUAL_ACHIEVEMENTS
 from economy.db import EconomyDB
@@ -286,11 +286,12 @@ class AchievementCog(commands.Cog):
         if secret and secret not in await EconomyDB.get_unlocked(message.guild.id, message.author.id):
             await self.grant_and_announce(message.author, ACHIEVEMENT_MAP[secret], message.channel)
 
-        ach_id = config.IMAGE_ACHIEVEMENT_CHANNELS.get(message.channel.id)
+        keys = await settings.keys_for_channel(message.guild.id, message.channel.id, list(config.IMAGE_ACHIEVEMENT_CHANNELS))
+        ach_id = config.IMAGE_ACHIEVEMENT_CHANNELS[keys[0]] if keys else None
         if ach_id and any(att.content_type and att.content_type.startswith("image/") for att in message.attachments):
             if ach_id in await EconomyDB.get_unlocked(message.guild.id, message.author.id):
                 return
-            review = message.guild.get_channel(config.ACHIEVEMENT_REVIEW_CHANNEL_ID)
+            review = await settings.channel(message.guild, "achievement_review_channel")
             if review:
                 ach = ACHIEVEMENT_MAP[ach_id]
                 embed = discord.Embed(

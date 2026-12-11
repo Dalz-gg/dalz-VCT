@@ -8,6 +8,7 @@ import time
 import traceback
 import re
 import aiosqlite
+from economy import settings
 from economy.emojis import e as em, set_emojis
 
 # 保存場所・パスの設定
@@ -192,8 +193,10 @@ class ValoFullRecruit(commands.Cog):
                 except Exception as e:
                     print(f"Valoフルパパネル削除エラー: {e}")
 
+            rank_link = await settings.channel_link(channel.guild, "rank_register_channel")
             embed = discord.Embed(
-                description="# <a:valologo:1449655625805074484> フルパ募集\nVCに接続した状態でボタンを押してフルパ募集を開始しよう！\nhttps://discord.com/channels/1483752853272002633/1534936395527885011 からランク登録しておきましょう。", 
+                description="# <a:valologo:1449655625805074484> フルパ募集\nVCに接続した状態でボタンを押してフルパ募集を開始しよう！"
+                + (f"\n{rank_link} からランク登録しておきましょう。" if rank_link else ""), 
                 color=0xff4654
             )
             
@@ -380,7 +383,8 @@ class ValoFullTimeModal(discord.ui.Modal, title="募集時間の設定"):
         embed.description = await self.cog.build_description(data)
 
         # メンションをつけて募集メッセージを送信
-        msg = await interaction.channel.send(content="<@&1534900505422069790>", embed=embed, view=ValoFullControlView(self.cog))
+        fullparty_role_id = await settings.get_id(interaction.guild.id, "fullparty_role")
+        msg = await interaction.channel.send(content=f"<@&{fullparty_role_id}>" if fullparty_role_id else None, embed=embed, view=ValoFullControlView(self.cog))
         
         # 保存
         self.cog.active_recruitments[msg.id] = data

@@ -111,6 +111,12 @@ CREATE TABLE IF NOT EXISTS intros (
     PRIMARY KEY (guild_id, user_id)
 );
 -- ピン止め: 新しいメッセージが来るたびに消して送り直し、常に一番下に置くパネル
+CREATE TABLE IF NOT EXISTS bot_settings (
+    guild_id TEXT NOT NULL,
+    key TEXT NOT NULL,        -- 項目（economy/settings.py の SETTINGS のキー）
+    value TEXT NOT NULL,      -- チャンネル・ロール・カテゴリ・ユーザーのID
+    PRIMARY KEY (guild_id, key)
+);
 CREATE TABLE IF NOT EXISTS sticky_panels (
     channel_id INTEGER PRIMARY KEY,
     guild_id TEXT NOT NULL,

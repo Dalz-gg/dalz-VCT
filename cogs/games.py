@@ -5,15 +5,14 @@ import aiosqlite
 import os
 import time
 import re
+from economy import settings
 from economy.emojis import e as em
 
 DB_PATH = "data/recruit_system.db"
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DB_PATH = os.path.join(BASE_DIR, "data", "recruit_system.db")
 
-# --- 設定値 ---
-CATEGORY_ID_DEDICATED_VC = 1531824727436431459 # 専用VCを作るカテゴリーID
-BUG_REPORT_CHANNEL_ID = 1531824726509486336    # 不具合報告先チャンネルID
+# 専用VCのカテゴリー（game_vc_category）と不具合報告先（bug_report_channel）は /settings で変えられる
 
 # ----------------- DB操作・UIヘルパー -----------------
 async def get_recruit_data(msg_id: int):
@@ -207,7 +206,7 @@ class RecruitActionView(discord.ui.View):
 class BugReportModal(discord.ui.Modal, title="不具合報告"):
     content = discord.ui.TextInput(label="報告内容", style=discord.TextStyle.paragraph, placeholder="不具合の詳細を入力してください", required=True)
     async def on_submit(self, interaction: discord.Interaction):
-        ch = interaction.guild.get_channel(BUG_REPORT_CHANNEL_ID)
+        ch = await settings.channel(interaction.guild, "bug_report_channel")
         if ch:
             await ch.send(f"{em('alert')}**【不具合報告】** by {interaction.user.mention}\n{self.content.value}")
         await interaction.response.send_message(f"{em('check')}運営に報告を送信しました。ありがとうございます！", ephemeral=True)
@@ -256,7 +255,7 @@ class RecruitModal(discord.ui.Modal):
         if self.vc_type == "current":
             vc = interaction.user.voice.channel
         else:
-            category = interaction.guild.get_channel(CATEGORY_ID_DEDICATED_VC)
+            category = await settings.channel(interaction.guild, "game_vc_category")
             if not category:
                 return await interaction.followup.send(f"{em('cross')}専用VC作成用のカテゴリーが見つかりません。", ephemeral=True)
             

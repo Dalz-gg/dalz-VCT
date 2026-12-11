@@ -5,24 +5,14 @@ import aiohttp
 import aiosqlite
 import asyncio
 import os
+from economy import settings
 from economy.emojis import e as em, pe, set_emojis
 
 # --- 設定 ---
 DB_PATH = "data/valorant_system.db"
 API_KEY = os.getenv("HENRIK_API_KEY", "")  # .env に書く
 
-# ランクロール設定
-RANK_ROLES = {
-    "Iron": 1531824725876146195,
-    "Bronze": 1531824725876146194,
-    "Silver": 1531824725876146193,
-    "Gold": 1531824725876146192,
-    "Platinum": 1531824725876146191,
-    "Diamond": 1531824725876146190,
-    "Ascendant": 1531824725876146189,
-    "Immortal": 1531824725876146188,
-    "Radiant": 1531824725876146187
-}
+# ランクロールは /settings role rank_iron 〜 rank_radiant で変えられる（economy/settings.py の RANK_KEYS）
 
 # --- アカウント連携用モーダル ---
 class RiotLinkModal(discord.ui.Modal, title="Riotアカウント連携"):
@@ -293,8 +283,8 @@ class ValoStats(commands.Cog):
                         role_to_add = None
                         roles_to_remove = []
                         
-                        for tier, r_id in RANK_ROLES.items():
-                            role = interaction.guild.get_role(r_id)
+                        for tier, key in settings.RANK_KEYS.items():
+                            role = await settings.role(interaction.guild, key)
                             if role:
                                 if tier == tier_eng:
                                     role_to_add = role

@@ -5,7 +5,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
-from economy import config
+from economy import config, settings
 from economy.db import EconomyDB, LevelUp, get_level_progress, calculate_level_from_xp
 from economy.emojis import e, pe
 from economy.profile import build_profile_card
@@ -38,7 +38,7 @@ class WalletView(discord.ui.View):
             return await interaction.response.send_message(f"{e('cross')}サーバー内でのみ使用できます。", ephemeral=True)
 
         created = await EconomyDB.create_wallet(interaction.guild.id, interaction.user.id)
-        role = interaction.guild.get_role(config.WALLET_ROLE_ID)
+        role = await settings.role(interaction.guild, "wallet_role")
         if role and role not in interaction.user.roles:
             try:
                 await interaction.user.add_roles(role)
@@ -279,7 +279,7 @@ class CardCog(commands.Cog):
     @app_commands.default_permissions(administrator=True)
     async def wallet_delete(self, interaction: discord.Interaction, member: discord.Member):
         await interaction.response.defer(ephemeral=True)
-        role = interaction.guild.get_role(config.WALLET_ROLE_ID)
+        role = await settings.role(interaction.guild, "wallet_role")
         if role and role in member.roles:
             try:
                 await member.remove_roles(role)

@@ -7,12 +7,12 @@ import os
 import io
 import hashlib
 import asyncio
+from economy import settings
 from economy.emojis import e as em, set_emojis
 
 # 設定
 DATA_PATH = "data/bbs_threads.json"
 PANEL_DATA_PATH = "data/bbs_panel.json"
-POST_CHANNEL_ID = 1531824726706622472
 
 class BBSConfig:
     @staticmethod
@@ -152,8 +152,9 @@ class TopicModal(ui.Modal, title="新規スレッド作成"):
     content = ui.TextInput(label="内容", style=discord.TextStyle.paragraph)
 
     async def on_submit(self, interaction: discord.Interaction):
-        post_channel = interaction.guild.get_channel(POST_CHANNEL_ID)
-        if not post_channel: return
+        post_channel = await settings.channel(interaction.guild, "topic_post_channel")
+        if not post_channel:
+            return await interaction.response.send_message("話題チャンネルが設定されていません（/settings channel）。", ephemeral=True)
         await interaction.response.defer(ephemeral=True)
 
         embed = discord.Embed(title=f"{em('list')}{self.topic_title.value}", color=0x2f3136)
@@ -197,7 +198,7 @@ class BBSCog(commands.Cog):
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message):
         # 投稿チャンネル以外は無視
-        if message.channel.id != POST_CHANNEL_ID: return
+        if message.guild is None or message.channel.id != await settings.get_id(message.guild.id, "topic_post_channel"): return
         
         panel_id = PanelConfig.get_panel()
         # パネル自身のメッセージなら無視（無限ループ防止）
