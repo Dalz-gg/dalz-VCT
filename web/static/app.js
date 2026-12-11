@@ -11,7 +11,7 @@ const TABS = [
 ];
 const state = {
   me: null, guildId: null, data: null, items: [], tab: "home", kind: "all", showOff: true,
-  memberId: null, memberQuery: "", memberSort: "xp", memberPage: 0, memberTab: "timeline", renderId: 0,
+  memberId: null, memberQuery: "", memberSort: "xp", memberPage: 0, memberTab: "timeline", renderId: 0, settingsPage: 0,
 };
 
 // ---------- 小さな部品 ----------
@@ -216,8 +216,54 @@ function settingsPage() {
   return [
     ...pageHead("SETTINGS // サーバー設定", d.guild.name),
     el("div", { class: "grid" }, introCard(), notifyCard("levelup", "levelup", "レベルアップ通知", "レベルが上がったときのお知らせを送る場所"),
-      notifyCard("achievement", "trophy", "実績解除の通知", "実績を解除したときのお知らせを送る場所"), guideCard(), panelsCard()),
+      notifyCard("achievement", "trophy", "実績解除の通知", "実績を解除したときのお知らせを送る場所"),
+      panelCard("command_guide", "command", "コマンド一覧パネル", "タップで実行できるコマンド一覧を、チャンネルの一番下に常に表示します。"),
+      panelCard("wallet_panel", "coin", "財布作成パネル", "財布の作成と残高の確認ができるパネルを、チャンネルの一番下に常に表示します。"),
+      panelsCard()),
+    botSettingsCard(),
   ];
+}
+
+// /settings と同じ「BOTが使うチャンネル・ロール」の設定。ページごとに切り替えて、選んだらすぐ保存する
+function botSettingsCard() {
+  const conf = state.data.bot_settings;
+  const page = Math.min(state.settingsPage, conf.pages.length - 1);
+  const segment = el("div", { class: "segment", role: "group" });
+  conf.pages.forEach((p, i) => {
+    const done = p.items.filter((it) => it.value).length;
+    segment.append(el("button", { type: "button", class: i === page ? "active" : "", text: `${p.title} ${done}/${p.items.length}`,
+      onclick: () => { state.settingsPage = i; renderPage(); } }));
+  });
+  const options = (kind) => {
+    if (kind === "channel") return null;
+    const list = kind === "role" ? conf.roles : kind === "category" ? conf.categories : conf.staff;
+    const prefix = kind === "role" ? "@" : kind === "category" ? "▾ " : "";
+    return list.map((o) => ({ id: o.id, name: prefix + o.name }));
+  };
+  const rows = conf.pages[page].items.map((it) => {
+    let select;
+    if (it.kind === "channel") {
+      select = channelSelect(it.value);
+      select.firstChild.textContent = "未設定";
+    } else {
+      select = el("select", { class: "input" }, el("option", { value: "", text: "未設定" }),
+        options(it.kind).map((o) => el("option", { value: o.id, selected: o.id === it.value, text: o.name })));
+    }
+    if (it.value && it.found === false) {
+      select.append(el("option", { value: it.value, selected: true, text: "（見つかりません）" }));
+    }
+    select.onchange = () => busy(select, async () => {
+      const res = await api(`/api/guilds/${state.guildId}/bot-settings`, { method: "POST", json: { key: it.key, value: select.value || null } });
+      await loadGuild();
+      return res;
+    });
+    const dot = it.value && it.found !== false ? "dot on" : "dot bad";
+    return el("div", { class: "setting-row" },
+      el("span", { class: dot }), el("div", { class: "grow" }, el("b", { text: it.label })), select);
+  });
+  return el("div", { class: "wide-card" }, card("gear", "BOTの設定", "BOTが使うチャンネル・ロール・カテゴリ・担当者。Discordの /settings と同じ内容です。未設定の機能は動きません。",
+    el("div", { class: "field" }, segment),
+    el("div", { class: "list" }, rows)));
 }
 
 function introCard() {
@@ -265,16 +311,18 @@ function notifyCard(target, iconKey, title, description) {
     el("div", { class: "actions" }, save));
 }
 
-function guideCard() {
+function panelCard(kind, iconKey, title, description) {
   const select = channelSelect(null, { textOnly: true });
-  const save = el("button", { class: "btn primary cut" }, icon("command"), "ピン止めする");
+  const save = el("button", { class: "btn primary cut" }, icon(iconKey), "ピン止めする");
   save.onclick = () => busy(save, async () => {
     if (!select.value) throw new Error("チャンネルを選んでください。");
-    const res = await api(`/api/guilds/${state.guildId}/panels`, { method: "POST", json: { kind: "command_guide", channel_id: select.value } });
+    const res = await api(`/api/guilds/${state.guildId}/panels`, { method: "POST", json: { kind, channel_id: select.value } });
     await loadGuild();
     return res;
   });
-  return card("command", "コマンド一覧パネル", "タップで実行できるコマンド一覧を、チャンネルの一番下に常に表示します。",
+  const placed = state.data.panels.filter((p) => p.kind === kind).map((p) => channelName(p.channel_id));
+  return card(iconKey, title, description,
+    el("div", { class: "status" }, el("span", { class: `dot${placed.length ? " on" : ""}` }), placed.length ? `設置中: ${placed.join("、")}` : "まだ設置されていません"),
     el("label", { class: "field" }, el("span", { text: "チャンネル" }), select),
     el("div", { class: "actions" }, save));
 }
@@ -291,7 +339,7 @@ function panelsCard() {
         return res;
       });
     };
-    return el("div", { class: "list-row" }, icon(p.kind === "intro_panel" ? "intro" : "command"),
+    return el("div", { class: "list-row" }, icon({ intro_panel: "intro", wallet_panel: "coin" }[p.kind] || "command"),
       el("div", { class: "grow" }, el("b", { text: p.label }), el("small", { text: channelName(p.channel_id) })), remove);
   });
   return card("list", "ピン止め中のパネル", "新しいメッセージが来るたびに一番下へ送り直しているパネルです。",

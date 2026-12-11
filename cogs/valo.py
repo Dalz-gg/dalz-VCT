@@ -135,7 +135,7 @@ class RankRecruit(commands.Cog):
                 except Exception as e:
                     print(f"パネル削除エラー: {e}")
 
-            embed = discord.Embed(title=None, description="# <a:m_:1449655625805074484> ランク募集\n部屋を作成するか募集中の部屋に参加してランクに挑もう", color=0xff4654)
+            embed = discord.Embed(title=None, description=f"# {em('crosshair')}ランク募集\n部屋を作成するか募集中の部屋に参加してランクに挑もう", color=0xff4654)
             
             file1 = None
             if os.path.exists("data/valo.png"):

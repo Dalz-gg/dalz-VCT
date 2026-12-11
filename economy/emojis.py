@@ -8,6 +8,8 @@ from economy import config
 from economy.emoji_art import ICON_VERSION, ICONS, render_icon
 
 PREFIX = "dz_"
+# 絵を描くのではなく画像ファイルから登録する絵文字（キー → ファイル）。ファイルを変えたら版を上げる
+FILE_EMOJIS = {"points": (os.path.join(config.DATA_DIR, "images", "dzpoint.png"), 1)}
 STATE_PATH = os.path.join(config.DATA_DIR, "app_emojis.json")  # 登録した絵柄のバージョン
 
 _emojis: dict[str, discord.Emoji] = {}
@@ -59,4 +61,30 @@ async def sync(client: discord.Client):
             emoji = await client.create_application_emoji(name=name, image=render_icon(key))
             state[name] = ICON_VERSION
         _emojis[key] = emoji
+    for key, (path, version) in FILE_EMOJIS.items():
+        name = PREFIX + key
+        emoji = existing.get(name)
+        if emoji and state.get(name) != f"file{version}":
+            await emoji.delete()
+            emoji = None
+        if not emoji:
+            try:
+                emoji = await client.create_application_emoji(name=name, image=_file_image(path))
+            except (OSError, discord.HTTPException) as err:
+                print(f"[emoji] {path} を絵文字にできませんでした: {err}")
+                continue
+            state[name] = f"file{version}"
+        _emojis[key] = emoji
     _save_state(state)
+
+
+def _file_image(path: str) -> bytes:
+    """Discordの絵文字の上限（256KB）に収まるよう128pxにして返す"""
+    from io import BytesIO
+
+    from PIL import Image
+    img = Image.open(path).convert("RGBA")
+    img.thumbnail((128, 128), Image.LANCZOS)
+    buf = BytesIO()
+    img.save(buf, "PNG", optimize=True)
+    return buf.getvalue()

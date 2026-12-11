@@ -8,8 +8,23 @@ DEFAULT_FONT_PATH = os.path.join(DATA_DIR, "font.ttf")
 VALORANT_DB_PATH = os.path.join(DATA_DIR, "valorant_system.db")
 
 # --- 表示 ---
-POINT_EMOJI = "<:dzpoints:1490689042541711371>"
-XP_EMOJI = "<:XP:1528677564921413782>"
+class AppEmoji:
+    """BOTのアプリ絵文字（economy/emojis.py）を、文字にするときに引く。
+    他のサーバーの絵文字はBOTが変わると表示されないので使わない。起動前に import されても大丈夫"""
+
+    def __init__(self, key: str, fallback: str):
+        self.key, self.fallback = key, fallback
+
+    def __str__(self):
+        from economy.emojis import e
+        return e(self.key).strip() or self.fallback
+
+    def __format__(self, spec):
+        return format(str(self), spec)
+
+
+POINT_EMOJI = AppEmoji("points", "DP")    # data/images/dzpoint.png
+XP_EMOJI = AppEmoji("levelup", "XP")
 BRAND_NAME = "DALZ GAMES"
 DEFAULT_ACCENT = "#F2F2F2"  # 初期テーマカラーは白（レッド・ゴールドはショップで購入）
 

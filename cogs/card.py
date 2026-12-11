@@ -9,6 +9,7 @@ from economy import config, settings
 from economy.db import EconomyDB, LevelUp, get_level_progress, calculate_level_from_xp
 from economy.emojis import e, pe
 from economy.profile import build_profile_card
+from economy.sticky import sticky_panel
 
 P = config.POINT_EMOJI
 
@@ -62,6 +63,30 @@ class WalletView(discord.ui.View):
         if not stats["wallet"]:
             return await interaction.response.send_message(f"{e('alert')}まだ財布を作成していません。上のボタンから作成してください。", ephemeral=True)
         await interaction.response.send_message(f"{e('coin')}現在の残高: **{stats['dp']:,} {P}**", ephemeral=True)
+
+
+def wallet_panel_embed() -> discord.Embed:
+    return discord.Embed(
+        description=(
+            f"## {e('coin')}Dalz Points の財布\n"
+            "財布を作るとサーバーでの活動で **Dalz Points (DP)** が貯まり、\n"
+            "`/shop` でプロフィールカードの **背景・フォント・称号・テーマカラー** を購入できます。\n\n"
+            "**DPの貯め方**\n"
+            "- `/daily` のデイリー報酬（連続ログインでボーナス）\n"
+            "- レベルアップ報酬\n"
+            "- チャットやVCでの活動\n"
+            "- 予想やイベントの報酬\n\n"
+            f"{e('alert')}**注意**\n"
+            "リアルマネーとは一切関係がありません。この通貨はサーバー内でのみ有効です。また、リアルマネーとのトレードは禁止されています。\n\n"
+            f"初回ボーナスは **{config.WALLET_START_BONUS:,} {P}** です。"
+        ),
+        color=discord.Color.default()
+    )
+
+
+@sticky_panel("wallet_panel", "財布作成パネル")
+async def build_wallet_panel(bot, channel):
+    return {"embed": wallet_panel_embed(), "view": WalletView()}
 
 
 # ==========================================
@@ -255,23 +280,7 @@ class CardCog(commands.Cog):
     @app_commands.command(name="wallet_create", description="[管理者] 財布作成パネルを設置します")
     @app_commands.default_permissions(administrator=True)
     async def wallet_create(self, interaction: discord.Interaction):
-        embed = discord.Embed(
-            description=(
-                f"## {e('coin')}Dalz Points の財布\n"
-                "財布を作るとサーバーでの活動で **Dalz Points (DP)** が貯まり、\n"
-                "`/shop` でプロフィールカードの **背景・フォント・称号・テーマカラー** を購入できます。\n\n"
-                "**DPの貯め方**\n"
-                "- `/daily` のデイリー報酬（連続ログインでボーナス）\n"
-                "- レベルアップ報酬\n"
-                "- チャットやVCでの活動\n"
-                "- 予想やイベントの報酬\n\n"
-                f"{e('alert')}**注意**\n"
-                "リアルマネーとは一切関係がありません。この通貨はサーバー内でのみ有効です。また、リアルマネーとのトレードは禁止されています。\n\n"
-                f"初回ボーナスは **{config.WALLET_START_BONUS:,} {P}** です。"
-            ),
-            color=discord.Color.default()
-        )
-        await interaction.channel.send(embed=embed, view=WalletView())
+        await interaction.channel.send(**await build_wallet_panel(self.bot, interaction.channel))
         await interaction.response.send_message(f"{e('check')}パネルを設置しました。", ephemeral=True)
 
     @app_commands.command(name="wallet_delete", description="[管理者] 指定したメンバーの財布を削除し、DPを0にします")

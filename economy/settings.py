@@ -1,7 +1,8 @@
 """サーバーごとの設定（チャンネル・ロール・カテゴリ・担当者）。
 
-コードに直接書いていたIDをここに集め、/settings コマンドで変えられるようにした。
-設定していない項目は default（今のサーバーで使っていたID）を使う。別のサーバーで使うときは /settings で設定する。
+コードに直接書いていたIDをここに集め、/settings コマンドやWebダッシュボードで変えられるようにした。
+値はすべてサーバーごと。設定していない項目は「未設定」で、その機能は動かない（案内などは出さない）。
+以前からのサーバー（LEGACY_GUILD_ID）だけは、初回にコードに書いていたIDを設定として書き込む。
 """
 from __future__ import annotations
 
@@ -19,14 +20,18 @@ Kind = Literal["channel", "role", "category", "user"]
 class Setting:
     label: str
     kind: Kind
-    default: int | None = None
+    legacy: int | None = None  # 以前コードに書いていたID（LEGACY_GUILD_ID に初回だけ書き込む）
+
+
+LEGACY_GUILD_ID = 1483752853272002633
+SEEDED_KEY = "_seeded"  # 初回の書き込みが済んだ印
 
 
 SETTINGS: dict[str, Setting] = {
     # --- チャンネル ---
     "topic_post_channel": Setting("話題チャンネル（お題の投稿先）", "channel", 1531824726706622472),
     "event_daily_channel": Setting("今日のイベント予定の投稿先", "channel", 1495243831551983807),
-    "event_role_channel": Setting("イベント通知ロールの解除案内チャンネル", "channel"),  # 以前のリンクは別サーバーのものだったので未設定
+    "event_role_channel": Setting("イベント通知ロールの解除案内チャンネル", "channel"),  # 以前のリンクは別サーバーのものだった
     "vc_log_channel": Setting("VCチャットのログ", "channel", 1531824727155544258),
     "bug_report_channel": Setting("不具合報告の送り先", "channel", 1531824726509486336),
     "rank_register_channel": Setting("ランク登録チャンネル（案内のリンク先）", "channel", 1534936395527885011),
@@ -61,6 +66,14 @@ RANK_KEYS = {
     "Immortal": "rank_immortal", "Radiant": "rank_radiant",
 }
 
+# /settings show とダッシュボードの表示のまとまり（ページ）
+PAGES: list[tuple[str, list[str]]] = [
+    ("チャンネル", [k for k, v in SETTINGS.items() if v.kind == "channel"]),
+    ("VC・担当者", [k for k, v in SETTINGS.items() if v.kind in ("category", "user")]),
+    ("ロール", [k for k, v in SETTINGS.items() if v.kind == "role" and k not in RANK_KEYS.values()]),
+    ("ランクロール", list(RANK_KEYS.values())),
+]
+
 _cache: dict[str, dict[str, int]] = {}
 
 
@@ -69,26 +82,37 @@ def keys_of(kind: Kind) -> list[str]:
 
 
 async def overrides(guild_id: int | str) -> dict[str, int]:
-    """/settings で設定した値だけ（未設定の項目は入らない）"""
+    """このサーバーで設定されている値（未設定の項目は入らない）"""
     gid = str(guild_id)
     if gid not in _cache:
         db = await edb.EconomyDB._connect()
         try:
             async with db.execute("SELECT key, value FROM bot_settings WHERE guild_id = ?", (gid,)) as cur:
-                rows = await cur.fetchall()
+                rows = {r["key"]: r["value"] for r in await cur.fetchall()}
+            if gid == str(LEGACY_GUILD_ID) and SEEDED_KEY not in rows:
+                # 以前のサーバーは、コードに書いていたIDを設定として書き込んで今までどおり動かす
+                seed = {k: str(v.legacy) for k, v in SETTINGS.items() if v.legacy and k not in rows}
+                await db.executemany(
+                    "INSERT OR IGNORE INTO bot_settings (guild_id, key, value) VALUES (?, ?, ?)",
+                    [(gid, k, v) for k, v in {**seed, SEEDED_KEY: "1"}.items()],
+                )
+                await db.commit()
+                rows.update(seed)
         finally:
             await db.close()
-        _cache[gid] = {r["key"]: int(r["value"]) for r in rows if r["key"] in SETTINGS and str(r["value"]).isdigit()}
+        _cache[gid] = {k: int(v) for k, v in rows.items() if k in SETTINGS and str(v).isdigit()}
     return _cache[gid]
 
 
 async def get_id(guild_id: int | str, key: str) -> int | None:
-    """設定されたID。未設定なら default"""
-    return (await overrides(guild_id)).get(key, SETTINGS[key].default)
+    """設定されたID（未設定なら None）"""
+    if key not in SETTINGS:
+        raise KeyError(key)
+    return (await overrides(guild_id)).get(key)
 
 
 async def set_id(guild_id: int | str, key: str, value: int | None):
-    """value=None で設定を消して default に戻す"""
+    """value=None で設定を消す（未設定に戻す）"""
     if key not in SETTINGS:
         raise KeyError(key)
     gid = str(guild_id)

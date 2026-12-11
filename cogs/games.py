@@ -449,7 +449,7 @@ class RecruitmentSystem(commands.Cog, name="RecruitmentSystem"):
             pass
 
         embed = discord.Embed(
-            description="# <a:right:1531863065384194200> 総合ゲーム募集パネル\n部屋を作成するか募集中の部屋に参加してゲーム仲間を見つけよう！", 
+            description=f"# {em('gamepad')}総合ゲーム募集パネル\n部屋を作成するか募集中の部屋に参加してゲーム仲間を見つけよう！", 
             color=0xffffff # 白に変更
         )
         try:
@@ -545,7 +545,7 @@ class RecruitmentSystem(commands.Cog, name="RecruitmentSystem"):
     async def setup_recruit(self, interaction: discord.Interaction):
         await interaction.response.defer(ephemeral=True)
         embed = discord.Embed(
-            description="# <a:right:1531863065384194200> 総合ゲーム募集パネル\n部屋を作成するか募集中の部屋に参加してゲーム仲間を見つけよう！", 
+            description=f"# {em('gamepad')}総合ゲーム募集パネル\n部屋を作成するか募集中の部屋に参加してゲーム仲間を見つけよう！", 
             color=0xffffff # 白に変更
         )
         msg = await interaction.channel.send(embed=embed, view=RecruitPanelView(self))
