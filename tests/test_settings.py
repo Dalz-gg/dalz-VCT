@@ -13,25 +13,38 @@ def use_temp_db(tmp_path):
     settings.clear_cache()
 
 
-def test_defaults_and_override(tmp_path):
+def test_set_and_clear(tmp_path):
     use_temp_db(tmp_path)
 
     async def run():
-        default = settings.SETTINGS["vc_log_channel"].default
-        assert await settings.get_id(1, "vc_log_channel") == default
+        # 何も設定していなければ未設定
+        assert await settings.get_id(1, "vc_log_channel") is None
         await settings.set_id(1, "vc_log_channel", 42)
         assert await settings.get_id(1, "vc_log_channel") == 42
         # 他のサーバーには影響しない
-        assert await settings.get_id(2, "vc_log_channel") == default
+        assert await settings.get_id(2, "vc_log_channel") is None
         assert await settings.overrides(1) == {"vc_log_channel": 42}
-        # 上書き
         await settings.set_id(1, "vc_log_channel", 43)
         assert await settings.get_id(1, "vc_log_channel") == 43
-        # 初期値に戻す
         await settings.set_id(1, "vc_log_channel", None)
-        assert await settings.get_id(1, "vc_log_channel") == default
-        # 初期値がない項目は None
-        assert await settings.get_id(1, "event_role_channel") is None
+        assert await settings.get_id(1, "vc_log_channel") is None
+
+    asyncio.run(run())
+
+
+def test_legacy_guild_seeded_once(tmp_path):
+    use_temp_db(tmp_path)
+    gid = settings.LEGACY_GUILD_ID
+
+    async def run():
+        legacy = settings.SETTINGS["vc_log_channel"].legacy
+        assert await settings.get_id(gid, "vc_log_channel") == legacy
+        assert await settings.get_id(gid, "event_role_channel") is None
+        # 消した設定は、キャッシュを消しても（再起動しても）戻らない
+        await settings.set_id(gid, "vc_log_channel", None)
+        settings.clear_cache()
+        assert await settings.get_id(gid, "vc_log_channel") is None
+        assert await settings.get_id(gid, "wallet_role") == settings.SETTINGS["wallet_role"].legacy
 
     asyncio.run(run())
 
@@ -88,13 +101,18 @@ def test_every_kind_has_room_for_choices():
     assert set(settings.RANK_KEYS.values()) <= set(settings.SETTINGS)
 
 
-def test_show_lines_and_chunk():
+def test_pages_cover_every_setting():
+    keys = [k for _, ks in settings.PAGES for k in ks]
+    assert sorted(keys) == sorted(settings.SETTINGS)
+
+
+def test_show_page():
     from cogs import settings as cog
 
-    g = FakeGuild(channels=[], roles=[])
-    lines = cog.build_lines(g, {"wallet_role": 99})
-    role_lines = "\n".join(lines["role"])
-    assert "<@&99>" in role_lines and "見つかりません" in role_lines
-    assert any("未設定" in line for line in lines["channel"])  # event_role_channel
-    parts = cog.chunk(["x" * 600, "y" * 600, "z" * 10])
-    assert len(parts) == 2 and all(len(p) <= 1024 for p in parts)
+    g = FakeGuild(channels=[10], roles=[])
+    _, keys = settings.PAGES[0]
+    text = cog.build_page(g, {"bug_report_channel": 10, "vc_log_channel": 11}, keys)
+    assert "<#10>" in text and "<#11>" in text and "未設定" in text
+    assert "見つかりません" not in text and "初期値" not in text
+    for i in range(len(settings.PAGES)):
+        assert len(cog.page_embed(g, {}, i).description) <= 4096

@@ -6,8 +6,6 @@ from discord.ext import commands
 from economy.emojis import e
 from economy.sticky import sticky_panel
 
-HEADER_EMOJI = "<:Active_bot_Developer:1286660163469578283>"
-DOT = "<:dot:1027387017987895316>"
 
 # (見出し, [(コマンド名, 説明), ...]) — 上から順に表示
 SECTIONS = [
@@ -32,12 +30,13 @@ SECTIONS = [
 
 def build_guide_text(ids: dict[str, int]) -> str:
     """ids: コマンド名 → コマンドID。IDが分かるものはタップで実行できるメンションにする"""
-    lines = [f"## {HEADER_EMOJI} 𝙲𝚘𝚖𝚖𝚊𝚗𝚍", "-# コマンド名をタップするとそのまま実行できます"]
+    # 絵文字はBOTのアプリ絵文字（economy/emojis.py）。他のサーバーの絵文字はBOTが変わると表示されないので使わない
+    lines = [f"## {e('command')}𝙲𝚘𝚖𝚖𝚊𝚗𝚍", "-# コマンド名をタップするとそのまま実行できます"]
     for title, commands_ in SECTIONS:
         lines.append(f"\n**{title}**")
         for name, desc in commands_:
             mention = f"</{name}:{ids[name]}>" if name in ids else f"`/{name}`"
-            lines.append(f"-# {DOT}{mention} {desc}")
+            lines.append(f"-# {e('dot_red')}{mention} {desc}")
     return "\n".join(lines)
 
 

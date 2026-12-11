@@ -3,6 +3,7 @@ from discord import app_commands
 from discord.ext import commands
 import json
 import os
+from economy.emojis import pe
 
 CONFIG_PATH = "data/image_channels.json"
 
@@ -100,7 +101,7 @@ class ImageChannelManager(commands.Cog):
             # メッセージに添付ファイルがある場合
             try:
                 # 既読リアクションを付ける
-                await message.add_reaction("<:kidoku:1523274292073205800>")
+                await message.add_reaction(pe("check") or "✅")
                 # メッセージにスレッドを作成する
                 await message.create_thread(name="💬コメント欄")
             except discord.HTTPException as e:

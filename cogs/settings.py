@@ -6,9 +6,8 @@ from discord import app_commands
 from discord.ext import commands
 
 from economy import settings as cfg
-from economy.emojis import e
+from economy.emojis import e, pe
 
-KIND_TITLE = {"channel": "チャンネル", "category": "カテゴリ", "role": "ロール", "user": "担当者"}
 
 
 def _choices(kind: cfg.Kind) -> list[app_commands.Choice[str]]:
@@ -35,34 +34,56 @@ def exists(guild, kind: cfg.Kind, value: int) -> bool | None:
     return isinstance(ch, discord.CategoryChannel) == (kind == "category")
 
 
-def build_lines(guild, overrides: dict[str, int]) -> dict[str, list[str]]:
-    """種類ごとの表示行。設定済みか初期値か、このサーバーで見つかるかを示す"""
-    out: dict[str, list[str]] = {k: [] for k in KIND_TITLE}
-    for key, s in cfg.SETTINGS.items():
-        value = overrides.get(key, s.default)
+def build_page(guild, overrides: dict[str, int], keys: list[str]) -> str:
+    """1ページ分の行（設定済みは緑、未設定・消えたチャンネルなどは赤）"""
+    lines = []
+    for key in keys:
+        s = cfg.SETTINGS[key]
+        value = overrides.get(key)
         if value is None:
-            out[s.kind].append(f"{e('dot_red')}{s.label}: 未設定")
-            continue
-        found = exists(guild, s.kind, value)
-        mark = e("dot_red") if found is False else e("dot_green") if key in overrides else e("dot_blue")
-        note = "" if key in overrides else "（初期値）"
-        warn = " ← このサーバーで見つかりません" if found is False else ""
-        out[s.kind].append(f"{mark}{s.label}: {mention(s.kind, value)}{note}{warn}")
-    return out
-
-
-def chunk(lines: list[str], limit: int = 1024) -> list[str]:
-    """Embed のフィールド（1024文字まで）に収まるように分ける"""
-    parts, cur = [], ""
-    for line in lines:
-        if cur and len(cur) + 1 + len(line) > limit:
-            parts.append(cur)
-            cur = line
+            lines.append(f"{e('dot_red')}**{s.label}**\n-# 未設定")
         else:
-            cur = f"{cur}\n{line}" if cur else line
-    if cur:
-        parts.append(cur)
-    return parts
+            mark = e("dot_red") if exists(guild, s.kind, value) is False else e("dot_green")
+            lines.append(f"{mark}**{s.label}**\n-# {mention(s.kind, value)}")
+    return "\n".join(lines)
+
+
+def page_embed(guild, overrides: dict[str, int], page: int) -> discord.Embed:
+    title, keys = cfg.PAGES[page]
+    done = sum(1 for k in keys if k in overrides)
+    embed = discord.Embed(title=f"{e('gear')}BOTの設定: {title}", description=build_page(guild, overrides, keys), color=0xFF4655)
+    embed.set_footer(text=f"{page + 1} / {len(cfg.PAGES)} ページ　設定済み {done} / {len(keys)}")
+    return embed
+
+
+class SettingsPager(discord.ui.View):
+    def __init__(self, owner_id: int, guild, overrides: dict[str, int]):
+        super().__init__(timeout=600)
+        self.owner_id, self.guild, self.overrides, self.page = owner_id, guild, overrides, 0
+        self.prev_button.emoji = pe("prev")
+        self.next_button.emoji = pe("next")
+        self.select.options = [discord.SelectOption(label=title, value=str(i), default=i == 0) for i, (title, _) in enumerate(cfg.PAGES)]
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return interaction.user.id == self.owner_id
+
+    async def show(self, interaction: discord.Interaction, page: int):
+        self.page = page % len(cfg.PAGES)
+        for option in self.select.options:
+            option.default = option.value == str(self.page)
+        await interaction.response.edit_message(embed=page_embed(self.guild, self.overrides, self.page), view=self)
+
+    @discord.ui.select(placeholder="ページを選ぶ", row=0)
+    async def select(self, interaction: discord.Interaction, select: discord.ui.Select):
+        await self.show(interaction, int(select.values[0]))
+
+    @discord.ui.button(label="前へ", style=discord.ButtonStyle.secondary, row=1)
+    async def prev_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.show(interaction, self.page - 1)
+
+    @discord.ui.button(label="次へ", style=discord.ButtonStyle.secondary, row=1)
+    async def next_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.show(interaction, self.page + 1)
 
 
 class SettingsCog(commands.Cog):
@@ -108,16 +129,15 @@ class SettingsCog(commands.Cog):
     async def set_user(self, interaction: discord.Interaction, item: app_commands.Choice[str], user: discord.Member):
         await self._saved(interaction, item.value, user.id)
 
-    @settings.command(name="reset", description="設定を消して初期値に戻す")
-    @app_commands.describe(item="初期値に戻す項目")
+    @settings.command(name="reset", description="設定を消して未設定に戻す")
+    @app_commands.describe(item="未設定に戻す項目")
     async def reset(self, interaction: discord.Interaction, item: str):
         s = cfg.SETTINGS.get(item)
         if s is None:
             return await interaction.response.send_message(f"{e('cross')}その項目はありません。", ephemeral=True)
         await cfg.set_id(interaction.guild.id, item, None)
-        now = mention(s.kind, s.default) if s.default else "未設定"
         await interaction.response.send_message(
-            f"{e('reset')}**{s.label}** を初期値（{now}）に戻しました。",
+            f"{e('reset')}**{s.label}** の設定を消しました（未設定）。",
             ephemeral=True, allowed_mentions=discord.AllowedMentions.none(),
         )
 
@@ -129,17 +149,10 @@ class SettingsCog(commands.Cog):
 
     @settings.command(name="show", description="いまの設定を一覧で表示")
     async def show(self, interaction: discord.Interaction):
-        lines = build_lines(interaction.guild, await cfg.overrides(interaction.guild.id))
-        embed = discord.Embed(
-            title=f"{e('gear')}BOTの設定",
-            description=f"{e('dot_green')}設定済み　{e('dot_blue')}初期値　{e('dot_red')}未設定・見つからない\n"
-                        "変更は `/settings channel` `/settings role` などで。",
-            color=0xFF4655,
-        )
-        for kind, title in KIND_TITLE.items():
-            for i, part in enumerate(chunk(lines[kind])):
-                embed.add_field(name=title if i == 0 else f"{title}（続き）", value=part, inline=False)
-        await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+        overrides = await cfg.overrides(interaction.guild.id)
+        view = SettingsPager(interaction.user.id, interaction.guild, overrides)
+        await interaction.response.send_message(embed=page_embed(interaction.guild, overrides, 0), view=view,
+                                                ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
 
 
 async def setup(bot: commands.Bot):

@@ -1,5 +1,6 @@
 import discord
 from discord.ext import commands
+from economy.emojis import pe
 
 class CynicismDetector(commands.Cog):
     def __init__(self, bot):
@@ -21,7 +22,7 @@ class CynicismDetector(commands.Cog):
         ]
         
         # 付与するリアクション絵文字
-        self.reaction_emoji = "<a:bikkuri:1539465781765742683>"
+        self.reaction_emoji = None  # 送るときにBOTのアプリ絵文字（alert）を使う
 
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message):
@@ -34,7 +35,7 @@ class CynicismDetector(commands.Cog):
             if word in message.content:
                 try:
                     # 1. 指定されたリアクションをつける
-                    await message.add_reaction(self.reaction_emoji)
+                    await message.add_reaction(self.reaction_emoji or pe("alert") or "❗")
                     
                     # 2. メンション付きで返信する
                     reply_msg = f"🚨{message.author.mention} 冷笑を検知しました\n熱血で生きろや　燃やしたろか？🔥"

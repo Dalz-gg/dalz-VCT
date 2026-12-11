@@ -163,6 +163,7 @@ main { max-width: 1180px; margin: 0 auto; padding: 32px 24px 80px; }
 .status { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--sub); margin-bottom: 12px; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
 .dot.on { background: var(--ok); box-shadow: 0 0 0 3px rgba(46, 204, 113, .16); }
+.dot.bad { background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 
 /* ---------- 入力 ---------- */
 .field { display: grid; gap: 6px; margin-bottom: 14px; }
@@ -447,4 +448,15 @@ select.input {
   .kinds { grid-template-columns: repeat(2, 1fr); }
   #toasts { left: 16px; right: 16px; }
   .toast { min-width: 0; max-width: none; }
+}
+
+/* BOTの設定（/settings と同じ項目） */
+.wide-card { margin-top: 18px; }
+.segment { flex-wrap: wrap; }
+.setting-row { display: grid; grid-template-columns: auto 1fr minmax(180px, 320px); align-items: center; gap: 12px;
+  padding: 10px 12px; background: var(--field); border-radius: 6px; }
+.setting-row b { font-size: 14px; }
+@media (max-width: 640px) {
+  .setting-row { grid-template-columns: auto 1fr; }
+  .setting-row .input { grid-column: 1 / -1; }
 }

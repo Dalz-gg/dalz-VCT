@@ -21,6 +21,7 @@ from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 from economy import achievements as ach_mod
 from economy import config, member_admin, shop_admin
+from economy import settings as bot_settings
 from economy.achievements import ACHIEVEMENT_MAP, ACHIEVEMENTS, CATEGORIES, CATEGORY_MAP
 from economy.db import EQUIP_COLUMNS, RESET_PARTS, EconomyDB, get_level_progress
 from economy.emoji_art import ICONS, render_icon
@@ -33,7 +34,7 @@ SESSION_COOKIE = "dz_session"
 STATE_COOKIE = "dz_state"
 SESSION_SECONDS = 7 * 24 * 3600
 NOTIFY_MODES = ("same", "channel", "off")
-PANEL_KINDS = ("command_guide",)  # 画面から置けるピン止めパネル（自己紹介は専用の設定から）
+PANEL_KINDS = ("command_guide", "wallet_panel")  # 画面から置けるピン止めパネル（自己紹介は専用の設定から）
 MEMBER_SORTS = ("xp", "dp", "messages", "reactions", "vc_seconds", "achievements", "joined")
 PAGE_SIZE = 50
 VIA = "（Web）"
@@ -114,6 +115,7 @@ class Dashboard:
             web.post("/api/guilds/{gid}/notify", self.set_notify),
             web.post("/api/guilds/{gid}/intro", self.set_intro),
             web.post("/api/guilds/{gid}/panels", self.add_panel),
+            web.post("/api/guilds/{gid}/bot-settings", self.set_bot_setting),
             web.delete("/api/guilds/{gid}/panels/{cid}", self.remove_panel),
             web.get("/api/guilds/{gid}/items", self.list_items),
             web.post("/api/guilds/{gid}/items", self.add_item),
@@ -307,7 +309,65 @@ class Dashboard:
             notify={"levelup": notify("levelup"), "achievement": notify("achievement")},
             intro={"channel_id": str(settings["intro_forum_id"]) if settings["intro_forum_id"] else None},
             panels=panels,
+            bot_settings=await self.bot_settings_json(guild),
         )
+
+    async def bot_settings_json(self, guild) -> dict:
+        """/settings と同じ項目（ページごと）と、選べる候補"""
+        values = await bot_settings.overrides(guild.id)
+
+        def found(kind, value):
+            if kind == "role":
+                return guild.get_role(value) is not None
+            if kind == "user":
+                return guild.get_member(value) is not None
+            ch = guild.get_channel(value)
+            return ch is not None and isinstance(ch, discord.CategoryChannel) == (kind == "category")
+
+        pages = [{"title": title, "items": [{
+            "key": key, "label": bot_settings.SETTINGS[key].label, "kind": bot_settings.SETTINGS[key].kind,
+            "value": str(values[key]) if key in values else None,
+            "found": found(bot_settings.SETTINGS[key].kind, values[key]) if key in values else None,
+        } for key in keys]} for title, keys in bot_settings.PAGES]
+        roles = [{"id": str(r.id), "name": r.name, "color": str(r.color) if r.color.value else None}
+                 for r in reversed(guild.roles) if not r.is_default() and not r.managed]
+        categories = [{"id": str(c.id), "name": c.name} for c in guild.categories]
+        staff = [{"id": str(m.id), "name": m.display_name} for m in guild.members
+                 if not m.bot and m.guild_permissions.manage_guild]
+        return {"pages": pages, "roles": roles, "categories": categories, "staff": staff}
+
+    async def set_bot_setting(self, request):
+        guild, member = self.member_of(request)
+        body = await request.json()
+        key = body.get("key")
+        setting = bot_settings.SETTINGS.get(key)
+        if not setting:
+            raise _http_error(400, "その項目はありません。")
+        raw = body.get("value")
+        if raw in (None, ""):
+            await bot_settings.set_id(guild.id, key, None)
+            await self.log(guild, member, "設定", f"{setting.label}: 未設定")
+            return ok(message=f"{setting.label}を未設定にしました。")
+        try:
+            value = int(raw)
+        except (TypeError, ValueError):
+            raise _http_error(400, "選び直してください。")
+        if setting.kind == "role":
+            target = guild.get_role(value)
+            name = f"@{target.name}" if target else None
+        elif setting.kind == "user":
+            target = guild.get_member(value)
+            name = target.display_name if target else None
+        else:
+            target = guild.get_channel(value)
+            if target is not None and isinstance(target, discord.CategoryChannel) != (setting.kind == "category"):
+                target = None
+            name = f"#{target.name}" if target else None
+        if not name:
+            raise _http_error(400, "このサーバーで見つかりません。選び直してください。")
+        await bot_settings.set_id(guild.id, key, value)
+        await self.log(guild, member, "設定", f"{setting.label}: {name}")
+        return ok(message=f"{setting.label}を「{name}」にしました。")
 
     async def set_notify(self, request):
         guild, member = self.member_of(request)

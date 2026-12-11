@@ -195,7 +195,7 @@ class ValoFullRecruit(commands.Cog):
 
             rank_link = await settings.channel_link(channel.guild, "rank_register_channel")
             embed = discord.Embed(
-                description="# <a:valologo:1449655625805074484> フルパ募集\nVCに接続した状態でボタンを押してフルパ募集を開始しよう！"
+                description=f"# {em('bolt')}フルパ募集\nVCに接続した状態でボタンを押してフルパ募集を開始しよう！"
                 + (f"\n{rank_link} からランク登録しておきましょう。" if rank_link else ""), 
                 color=0xff4654
             )
