@@ -34,6 +34,7 @@ ORANGE = "#FF9F43"
 PINK = "#FF7AB6"
 PURPLE = "#C77DFF"
 GRAY = "#9AA3B2"
+GOLD = "#F5AE1B"
 
 
 def _mix(rgb, to, t):
@@ -429,10 +430,35 @@ def _dot(color):
 VCT_MARK = os.path.join(config.DATA_DIR, "images", "vct_mark.png")  # VCTのマーク（白がマークの形）
 
 
-def _points(p):  # FAN Point（FP）のコイン。真ん中にVCTのマークをくり抜く
+def _arc_text(p, text, rad, size, spacing=0.12):
+    """円の上側に沿って文字をくり抜く（rad は文字の中心が通る半径）"""
+    font = ImageFont.truetype(config.DEFAULT_FONT_PATH, int(p.r * size))
+    widths = [font.getlength(ch) for ch in text]
+    gap = p.r * size * spacing
+    total = sum(widths) + gap * (len(text) - 1)
+    radius = rad * p.r
+    angle = -math.pi / 2 - total / radius / 2  # 左端の角度（真上が -90°）
+    cut = Image.new("L", p.img.size, 0)
+    for ch, w in zip(text, widths):
+        a = angle + w / 2 / radius
+        box = int(p.r * size * 1.6)
+        glyph = Image.new("L", (box, box), 0)
+        ImageDraw.Draw(glyph).text((box / 2, box / 2), ch, font=font, fill=255, anchor="mm")
+        glyph = glyph.rotate(-math.degrees(a) - 90, resample=Image.BICUBIC)
+        x, y = p.cx + radius * math.cos(a), p.cy + radius * math.sin(a)
+        cut.paste(255, (int(x - box / 2), int(y - box / 2)), glyph)
+        angle += (w + gap) / radius
+    p.img.putalpha(ImageChops.subtract(p.img.getchannel("A"), cut))
+
+
+VCT_MARK = os.path.join(config.DATA_DIR, "images", "vct_mark.png")  # VCTのマーク（白がマークの形）
+
+
+def _points(p):  # FAN Point（FP）の金のコイン。上側のふちに FAN POINT、真ん中にVCTのマークをくり抜く
     p.dot(0, 0, 1.0)
-    p.d.arc(p.B(-0.8, -0.8, 0.8, 0.8), 0, 360, fill=HOLE, width=max(1, p.w // 2))
-    size = int(p.r * 1.12)
+    p.d.arc(p.B(-0.64, -0.64, 0.64, 0.64), 0, 360, fill=HOLE, width=max(1, p.w // 2))
+    _arc_text(p, "FAN POINT", 0.82, 0.25)
+    size = int(p.r * 0.82)
     mark = Image.open(VCT_MARK).convert("L").resize((size, size), Image.LANCZOS)
     cut = Image.new("L", p.img.size, 0)
     cut.paste(mark, (int(p.cx - size / 2), int(p.cy - size / 2)))
@@ -509,7 +535,7 @@ ICONS = {
     "folder": (_folder, YELLOW),
     "trophy": (_badge("ranking"), YELLOW),
     "coin": (_badge("economy"), YELLOW),
-    "points": (_points, RED),
+    "points": (_points, GOLD),
     "levelup": (_badge("level"), PURPLE),
     "flame": (_badge("flame"), "#FF7A45"),
     **{f"medal{n}": (_medal(n, color), color) for n, color in ((1, "#FFC94A"), (2, "#C9D1DC"), (3, "#D08A4E"))},
