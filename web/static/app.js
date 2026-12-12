@@ -1,13 +1,15 @@
 // DALZ GAMES Dashboard
 // 画面はすべてここで組み立てる。利用者が入力した文字（商品名など）は必ず textContent で入れて、HTMLとして扱わない。
 
+import { composePage } from "./compose.js";
+
 const app = document.getElementById("app");
 const KIND_ICON = { background: "image", font: "font", title: "tag", color: "palette" };
 const MODE_LABEL = { same: "達成した場所", channel: "指定チャンネル", off: "通知しない" };
 
 const TABS = [
   ["home", "board", "ホーム"], ["members", "users", "メンバー"], ["achievements", "trophy", "実績"],
-  ["shop", "cart", "ショップ"], ["settings", "gear", "設定"], ["logs", "list", "操作ログ"],
+  ["shop", "cart", "ショップ"], ["compose", "megaphone", "投稿"], ["settings", "gear", "設定"], ["logs", "list", "操作ログ"],
 ];
 const state = {
   me: null, guildId: null, data: null, items: [], tab: "home", kind: "all", showOff: true,
@@ -169,13 +171,16 @@ async function renderPage() {
   if (sync) return page.replaceChildren(...sync());
   if (!page.querySelector(".page-head")) page.replaceChildren(el("div", { class: "boot" }, el("span", { class: "spinner" })));
   try {
-    const build = state.memberId ? memberPage : { home: homePage, members: membersPage, achievements: achievementsPage, logs: logsPage }[state.tab];
+    const build = state.memberId ? memberPage : { home: homePage, members: membersPage, achievements: achievementsPage, logs: logsPage, compose: composeTab }[state.tab];
     const nodes = await build();
     if (id === state.renderId) page.replaceChildren(...nodes);
   } catch (err) {
     if (id === state.renderId) page.replaceChildren(el("div", { class: "notice" }, icon("alert"), el("p", { text: err.message })));
   }
 }
+
+// メッセージ作成（web/static/compose.js）に、この画面の部品を渡す
+const composeTab = () => composePage({ el, icon, api, busy, toast, state, channelSelect, pageHead });
 
 // ==========================================
 // サーバー設定

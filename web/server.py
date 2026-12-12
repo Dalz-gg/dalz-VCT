@@ -6,6 +6,7 @@ BOTと同じプロセスで動くので、データベースの読み書きや�
 import asyncio
 import csv
 import datetime
+import hashlib
 import io
 import json
 import os
@@ -21,6 +22,7 @@ from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 from economy import achievements as ach_mod
 from economy import config, member_admin, shop_admin
+from economy import compose
 from economy import settings as bot_settings
 from economy.achievements import ACHIEVEMENT_MAP, ACHIEVEMENTS, CATEGORIES, CATEGORY_MAP
 from economy.db import EQUIP_COLUMNS, RESET_PARTS, EconomyDB, get_level_progress
@@ -116,6 +118,14 @@ class Dashboard:
             web.post("/api/guilds/{gid}/intro", self.set_intro),
             web.post("/api/guilds/{gid}/panels", self.add_panel),
             web.post("/api/guilds/{gid}/bot-settings", self.set_bot_setting),
+            web.get("/api/guilds/{gid}/posts", self.list_posts),
+            web.post("/api/guilds/{gid}/posts", self.save_post),
+            web.get("/api/guilds/{gid}/posts/{pid}", self.get_post),
+            web.put("/api/guilds/{gid}/posts/{pid}", self.save_post),
+            web.delete("/api/guilds/{gid}/posts/{pid}", self.delete_post),
+            web.post("/api/guilds/{gid}/posts/{pid}/send", self.send_post),
+            web.post("/api/guilds/{gid}/uploads", self.upload_image),
+            web.get("/api/guilds/{gid}/uploads/{key}", self.uploaded_image),
             web.delete("/api/guilds/{gid}/panels/{cid}", self.remove_panel),
             web.get("/api/guilds/{gid}/items", self.list_items),
             web.post("/api/guilds/{gid}/items", self.add_item),
@@ -423,6 +433,221 @@ class Dashboard:
         await sticky.unpin(cid)
         await self.log(guild, member, "設定", f"{PANELS.get(panel['kind'], (panel['kind'],))[0]}のピン止めを解除")
         return ok(message="ピン止めを解除しました。")
+
+    # ==========================================
+    # API: メッセージ作成（埋め込み / コンポーネントV2）
+    # ==========================================
+    def post_json(self, guild, post: dict, full=False) -> dict:
+        data = {
+            "id": post["id"], "name": post["name"], "mode": post["mode"], "summary": compose.summary(post["doc"]),
+            "channel_id": post["channel_id"], "message_id": post["message_id"], "updated_at": post["updated_at"],
+            "sent_at": post["sent_at"], "as_user": bool(post["webhook_id"]),
+            "link": (f"https://discord.com/channels/{guild.id}/{post['channel_id']}/{post['message_id']}"
+                     if post["message_id"] else None),
+        }
+        if full:
+            data["doc"] = post["doc"]
+        return data
+
+    async def _post(self, guild, request) -> dict:
+        try:
+            post = await compose.get_post(guild.id, int(request.match_info["pid"]))
+        except ValueError:
+            post = None
+        if not post:
+            raise _http_error(404, "メッセージが見つかりません。")
+        return post
+
+    async def list_posts(self, request):
+        guild, _ = self.member_of(request)
+        return ok(posts=[self.post_json(guild, p) for p in await compose.list_posts(guild.id)])
+
+    async def get_post(self, request):
+        guild, _ = self.member_of(request)
+        return ok(post=self.post_json(guild, await self._post(guild, request), full=True))
+
+    async def save_post(self, request):
+        guild, member = self.member_of(request)
+        body = await request.json()
+        try:
+            doc = compose.normalize(body.get("doc"))
+        except compose.ComposeError as err:
+            raise _http_error(400, str(err))
+        name = (body.get("name") or "").strip()[:50] or compose.summary(doc) or "無題"
+        post_id = None
+        if "pid" in request.match_info:
+            post_id = (await self._post(guild, request))["id"]
+        post_id = await compose.save_post(guild.id, post_id, name, doc, member.id)
+        return ok(post=self.post_json(guild, await compose.get_post(guild.id, post_id), full=True), message="保存しました。")
+
+    async def delete_post(self, request):
+        guild, member = self.member_of(request)
+        post = await self._post(guild, request)
+        removed = False
+        if request.query.get("message") == "1" and post["message_id"]:
+            channel = guild.get_channel(int(post["channel_id"]))
+            try:
+                if post["webhook_id"] and channel:
+                    hook = await self._webhook(channel, int(post["webhook_id"]))
+                    if hook:
+                        await self.bot.http.request(discord.http.Route(
+                            "DELETE", f"/webhooks/{hook.id}/{hook.token}/messages/{post['message_id']}"))
+                        removed = True
+                else:
+                    await self.bot.http.delete_message(post["channel_id"], post["message_id"])
+                    removed = True
+            except discord.NotFound:
+                removed = True
+            except discord.HTTPException as err:
+                raise _http_error(400, f"Discordのメッセージを消せませんでした（{err.text or err.status}）。")
+        await compose.delete_post(guild.id, post["id"])
+        await self.log(guild, member, "投稿", f"「{post['name']}」を削除" + ("（Discordのメッセージも削除）" if removed else ""))
+        return ok(message="削除しました。" + ("Discordのメッセージも消しました。" if removed else ""))
+
+    async def upload_image(self, request):
+        guild, _ = self.member_of(request)
+        form = await request.post()
+        upload = form.get("file")
+        if not isinstance(upload, web.FileField):
+            raise _http_error(400, "画像を選んでください。")
+        data = upload.file.read(8 * 1024 * 1024 + 1)
+        if len(data) > 8 * 1024 * 1024:
+            raise _http_error(400, "画像は8MBまでです。")
+        try:
+            fmt = Image.open(BytesIO(data)).format
+        except Exception:
+            fmt = None
+        ext = {"PNG": "png", "JPEG": "jpg", "GIF": "gif", "WEBP": "webp"}.get(fmt)
+        if not ext:
+            raise _http_error(400, "PNG・JPEG・GIF・WebP の画像を選んでください。")
+        key = f"{hashlib.sha256(data).hexdigest()[:16]}.{ext}"
+        path = compose.upload_path(guild.id, key)
+        if not os.path.exists(path):
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "wb") as f:
+                f.write(data)
+        return ok(ref=f"upload:{key}", url=f"/api/guilds/{guild.id}/uploads/{key}")
+
+    async def uploaded_image(self, request):
+        guild, _ = self.member_of(request)
+        key = request.match_info["key"]
+        if not compose.UPLOAD_RE.match(f"upload:{key}"):
+            raise web.HTTPNotFound()
+        path = compose.upload_path(guild.id, key)
+        if not os.path.exists(path):
+            raise web.HTTPNotFound()
+        return web.FileResponse(path, headers={"Cache-Control": "private, max-age=86400"})
+
+    async def _webhook(self, channel, webhook_id=None, create=False):
+        """「自分の名前で送る」ときのWebhook（BOTが作ったもの）"""
+        hooks = await channel.webhooks()
+        for hook in hooks:
+            if hook.token and (hook.id == webhook_id if webhook_id else hook.name == "DALZ Announcer"):
+                return hook
+        return await channel.create_webhook(name="DALZ Announcer") if create else None
+
+    def _check_roles(self, guild, member, doc):
+        for rid in compose.role_ids(doc):
+            role = guild.get_role(int(rid))
+            if not role or role.is_default() or role.managed:
+                raise _http_error(400, "付け外しするロールが見つかりません。選び直してください。")
+            if role >= guild.me.top_role:
+                raise _http_error(400, f"@{role.name} はBOTより上のロールなので付けられません。サーバー設定でBOTのロールを上に動かしてください。")
+            if member.id != guild.owner_id and role >= member.top_role:
+                raise _http_error(400, f"@{role.name} はあなたより上のロールなので、ボタンにできません。")
+
+    async def send_post(self, request):
+        guild, member = self.member_of(request)
+        post = await self._post(guild, request)
+        body = await request.json()
+        channel = self.channel_of(guild, body.get("channel_id"), (discord.TextChannel,))
+        as_user = bool(body.get("as_user"))
+        doc = post["doc"]
+        mine, bots = channel.permissions_for(member), channel.permissions_for(guild.me)
+        if not (mine.view_channel and mine.send_messages):
+            raise _http_error(403, f"あなたは #{channel.name} に投稿できません。")
+        if not (bots.view_channel and bots.send_messages and bots.embed_links and bots.attach_files):
+            raise _http_error(400, f"BOTが #{channel.name} に投稿できません（メッセージの送信・埋め込みリンク・ファイル添付の権限が必要です）。")
+        self._check_roles(guild, member, doc)
+
+        payload, uploads = compose.build_payload(doc, post["id"])
+        payload["allowed_mentions"] = {"parse": ["users", "roles"] + (["everyone"] if mine.mention_everyone else [])}
+        files = []
+        for key in uploads:
+            path = compose.upload_path(guild.id, key)
+            if not os.path.exists(path):
+                raise _http_error(400, "上げた画像が見つかりません。画像を上げ直してください。")
+            files.append(discord.File(path, filename=key))
+        payload["attachments"] = [{"id": i, "filename": f.filename} for i, f in enumerate(files)]
+
+        # 同じチャンネル・同じ形式で送ったことがあれば、そのメッセージを書き換える
+        edit = bool(post["message_id"] and post["channel_id"] == str(channel.id) and post["sent_mode"] == doc["mode"])
+        hook = None
+        try:
+            if edit and post["webhook_id"]:
+                hook = await self._webhook(channel, int(post["webhook_id"]))
+                if not hook:
+                    edit = False
+            if not edit and as_user:
+                if not bots.manage_webhooks:
+                    raise _http_error(400, "自分の名前で送るには、BOTに「ウェブフックの管理」権限が必要です。")
+                hook = await self._webhook(channel, create=True)
+                payload["username"] = member.display_name[:80]
+                payload["avatar_url"] = member.display_avatar.url
+            elif not edit:
+                hook = None
+            route = self._route(channel, hook, post["message_id"] if edit else None)
+            try:
+                result = await self._request(route, payload, files)
+            except discord.NotFound:
+                if not edit:
+                    raise
+                # 書き換えるはずのメッセージが消されていたら、新しく送る
+                edit = False
+                for f in files:
+                    f.reset()
+                if hook and not as_user:
+                    hook = None
+                if hook:
+                    payload["username"] = member.display_name[:80]
+                    payload["avatar_url"] = member.display_avatar.url
+                result = await self._request(self._route(channel, hook, None), payload, files)
+        except discord.HTTPException as err:
+            raise _http_error(400, f"送れませんでした（{err.text or err.status}）。")
+        finally:
+            for f in files:
+                f.close()
+
+        message_id = result["id"] if isinstance(result, dict) else post["message_id"]
+        await compose.mark_sent(guild.id, post["id"], channel.id, message_id, doc["mode"], hook.id if hook else None)
+        link = f"https://discord.com/channels/{guild.id}/{channel.id}/{message_id}"
+        await self.log(guild, member, "投稿", f"「{post['name']}」を #{channel.name} に{'更新' if edit else '送信'}")
+        return ok(message=f"#{channel.name} のメッセージを更新しました。" if edit else f"#{channel.name} に送りました。",
+                  link=link, edited=edit, post=self.post_json(guild, await compose.get_post(guild.id, post["id"]), full=True))
+
+    @staticmethod
+    def _route(channel, hook, message_id):
+        Route = discord.http.Route
+        if hook:
+            path = f"/webhooks/{hook.id}/{hook.token}"
+            if message_id:
+                return Route("PATCH", f"{path}/messages/{message_id}?with_components=true")
+            return Route("POST", f"{path}?wait=true&with_components=true")
+        if message_id:
+            return Route("PATCH", "/channels/{channel_id}/messages/{message_id}", channel_id=channel.id, message_id=message_id)
+        return Route("POST", "/channels/{channel_id}/messages", channel_id=channel.id)
+
+    async def _request(self, route, payload, files):
+        body = dict(payload)
+        if route.method == "PATCH":
+            body.pop("username", None)
+            body.pop("avatar_url", None)
+        if not files:
+            return await self.bot.http.request(route, json=body)
+        form = [{"name": "payload_json", "value": json.dumps(body, ensure_ascii=False)}]
+        for i, f in enumerate(files):
+            form.append({"name": f"files[{i}]", "value": f.fp, "filename": f.filename, "content_type": "application/octet-stream"})
+        return await self.bot.http.request(route, form=form, files=files)
 
     # ==========================================
     # API: ショップ

@@ -111,6 +111,23 @@ CREATE TABLE IF NOT EXISTS intros (
     PRIMARY KEY (guild_id, user_id)
 );
 -- ピン止め: 新しいメッセージが来るたびに消して送り直し、常に一番下に置くパネル
+CREATE TABLE IF NOT EXISTS dashboard_posts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    guild_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    mode TEXT NOT NULL,
+    doc TEXT NOT NULL,
+    channel_id TEXT,
+    message_id TEXT,
+    webhook_id TEXT,
+    sent_mode TEXT,
+    created_by TEXT,
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL,
+    sent_at REAL
+);
+CREATE INDEX IF NOT EXISTS idx_dashboard_posts_guild ON dashboard_posts (guild_id, updated_at);
+
 CREATE TABLE IF NOT EXISTS bot_settings (
     guild_id TEXT NOT NULL,
     key TEXT NOT NULL,        -- 項目（economy/settings.py の SETTINGS のキー）
