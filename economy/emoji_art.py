@@ -5,9 +5,10 @@
 絵柄を変えたら ICON_VERSION を上げると、次の起動時にDiscord側の絵文字も描き直される。
 """
 import math
+import os
 from io import BytesIO
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFont
 
 from economy import config
 from economy.achievement_render import draw_icon
@@ -62,6 +63,7 @@ class Pen:
     """中心(0,0)・半径1の座標で太線を描く（端は丸くする）。HOLE で描くとくり抜きになる"""
 
     def __init__(self, img, scale=0.38, width=0.12):
+        self.img = img
         self.d = ImageDraw.Draw(img)  # 透明なレイヤーにそのまま書き込む（HOLE が透明になる）
         self.r = N * scale
         self.w = max(1, int(self.r * width * 2))
@@ -424,10 +426,17 @@ def _dot(color):
     return draw
 
 
-def _points(p):  # FAN Point（FP）のコイン
+VCT_MARK = os.path.join(config.DATA_DIR, "images", "vct_mark.png")  # VCTのマーク（白がマークの形）
+
+
+def _points(p):  # FAN Point（FP）のコイン。真ん中にVCTのマークをくり抜く
     p.dot(0, 0, 1.0)
     p.d.arc(p.B(-0.8, -0.8, 0.8, 0.8), 0, 360, fill=HOLE, width=max(1, p.w // 2))
-    p.text(0, 0.03, "FP", 0.66)
+    size = int(p.r * 1.12)
+    mark = Image.open(VCT_MARK).convert("L").resize((size, size), Image.LANCZOS)
+    cut = Image.new("L", p.img.size, 0)
+    cut.paste(mark, (int(p.cx - size / 2), int(p.cy - size / 2)))
+    p.img.putalpha(ImageChops.subtract(p.img.getchannel("A"), cut))
 
 
 def _eye(p, closed=False):
