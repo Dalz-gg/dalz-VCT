@@ -1129,3 +1129,18 @@ class EconomyDB:
                 return [dict(r) for r in await cur.fetchall()]
         finally:
             await db.close()
+
+    @staticmethod
+    async def unlocked_by_member(gid) -> dict[str, list[str]]:
+        """サーバー全員の解除済み実績 {user_id: [実績ID, ...]}（解除した順）"""
+        db = await EconomyDB._connect()
+        try:
+            async with db.execute(
+                "SELECT user_id, ach_id FROM achievements WHERE guild_id = ? ORDER BY unlocked_at, ach_id", (str(gid),)
+            ) as cur:
+                result: dict[str, list[str]] = {}
+                for uid, ach_id in await cur.fetchall():
+                    result.setdefault(uid, []).append(ach_id)
+                return result
+        finally:
+            await db.close()
