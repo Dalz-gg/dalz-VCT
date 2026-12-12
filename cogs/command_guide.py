@@ -29,6 +29,9 @@ SECTIONS = [
         ("shop", "cart", "ショップ"),
         ("customize", "palette", "着せ替え"),
     ]),
+    ("ゲーム", "gamepad", [
+        ("blackjack", "gamepad", "ブラックジャック"),
+    ]),
     ("試合予想", "predict", [
         ("predict list", "list", "受付中の予想"),
         ("predict me", "predict", "予想の成績"),

@@ -56,6 +56,10 @@ DAILY_STREAK_BONUS_CAP = 10  # 上乗せは最大10日分（+200DP）
 DAILY_COOLDOWN_HOURS = 20    # 前回から20時間で受け取り可能
 DAILY_STREAK_RESET_HOURS = 48
 
+# ブラックジャック（economy/blackjack.py）: 1回のベットの下限・上限（FP）
+BLACKJACK_MIN_BET = 10
+BLACKJACK_MAX_BET = 1000
+
 # --- VC ---
 VC_MIN_HUMANS = 1  # VCにいる人間がこの人数以上のときだけ加算（2にすると1人放置対策）
 

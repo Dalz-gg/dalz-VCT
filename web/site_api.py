@@ -8,6 +8,7 @@ BOTはそのIDを信じる）。ダッシュボードと同じ aiohttp サーバ
 ほかのメンバーのカードを見せてよいか（サイトの「ランキングに表示する」）はサイト側が確かめてから呼ぶ。
 
 購入・着せ替え・一言・デイリーは economy/member_actions.py を通し、Discord のコマンドと同じ記録になるようにする。
+ブラックジャック（/games/blackjack）は economy/blackjack.py を通し、Discord の /blackjack と同じゲーム・同じFPの記録になる。
 返事は JSON。エラーは {"error": コード, "message": 日本語の説明}。
 """
 import asyncio
@@ -22,6 +23,7 @@ from aiohttp import web
 
 from economy import achievements as ach_mod
 from economy import config, member_actions
+from economy.blackjack import MAX_BET, MIN_BET, Blackjack, BlackjackError
 from economy import predictions as P
 from economy.achievements import ACHIEVEMENT_MAP, ACHIEVEMENTS, CATEGORIES
 from economy.db import EQUIP_COLUMNS, EconomyDB, get_level_progress, jst_date
@@ -125,6 +127,9 @@ class SiteAPI:
             web.get("/shop", self.shop),
             web.get("/shop/items/{iid}/thumb.png", self.thumb),
             web.post("/shop/buy", self.buy),
+            web.get("/games/blackjack", self.blackjack),
+            web.post("/games/blackjack/start", self.blackjack_start),
+            web.post("/games/blackjack/action", self.blackjack_action),
         ])
         self.app = app
 
@@ -346,6 +351,51 @@ class SiteAPI:
         if level_up:
             message += f" Lv.{level_up['level']} にアップ！"
         return _json({"ok": True, "xp": result.xp, "dp": result.dp, "streak": result.streak, "level_up": level_up, "message": message})
+
+    # ==========================================
+    # ブラックジャック
+    # ==========================================
+    async def _blackjack_reply(self, guild, member, game, balance):
+        if game and game["status"] == "finished":
+            self.bot.dispatch("economy_activity", member, None, True)
+        summary = await Blackjack.summary(guild.id, member.id)
+        return _json({"ok": True, "game": game, "balance": balance, "limits": {"min": MIN_BET, "max": MAX_BET}, "summary": summary})
+
+    @staticmethod
+    def _blackjack_error(err: BlackjackError):
+        status = 400 if err.code in ("bad_bet",) else 409
+        return SiteError(status, err.code, err.message)
+
+    async def blackjack(self, request):
+        guild, member = self._context(request)
+        game, balance = await Blackjack.current(guild.id, member.id)
+        return await self._blackjack_reply(guild, member, game, balance)
+
+    async def blackjack_start(self, request):
+        body = await self._body(request)
+        guild, member = self._context(request, body)
+        bet = body.get("bet")
+        if not isinstance(bet, int) or isinstance(bet, bool):
+            raise SiteError(400, "bad_bet", "bet は整数で指定してください。")
+        try:
+            game = await Blackjack.start(guild.id, member.id, bet, source="site")
+        except BlackjackError as err:
+            raise self._blackjack_error(err)
+        stats = await EconomyDB.get_member(guild.id, member.id)
+        return await self._blackjack_reply(guild, member, game, stats["dp"])
+
+    async def blackjack_action(self, request):
+        body = await self._body(request)
+        guild, member = self._context(request, body)
+        game_id, action = body.get("game_id"), body.get("action")
+        if not isinstance(game_id, str) or not re.fullmatch(r"[0-9a-f]{16}", game_id):
+            raise SiteError(400, "bad_request", "game_id を指定してください。")
+        try:
+            game = await Blackjack.act(guild.id, member.id, game_id, action)
+        except BlackjackError as err:
+            raise self._blackjack_error(err)
+        stats = await EconomyDB.get_member(guild.id, member.id)
+        return await self._blackjack_reply(guild, member, game, stats["dp"])
 
     async def history(self, request):
         guild, member = self._context(request)
