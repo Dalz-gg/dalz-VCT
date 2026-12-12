@@ -102,7 +102,7 @@ class ShopView(discord.ui.View):
             owned = item and item["id"] in self.owned
             buy = discord.ui.Button(
                 label="購入する" if not owned else "購入済み", emoji=pe("cart"), style=discord.ButtonStyle.success, row=2,
-                disabled=not item or owned or not self.stats["wallet"] or self.stats["dp"] < item["price"]
+                disabled=not item or owned or self.stats["dp"] < item["price"]
             )
             buy.callback = self.on_buy
             self.add_item(buy)
@@ -126,10 +126,7 @@ class ShopView(discord.ui.View):
     def build_embed(self, note: str = None):
         title = f"{e('cart')}DALZ SHOP" if self.mode == "shop" else f"{e('palette')}プロフィール着せ替え"
         lines = []
-        if self.stats["wallet"]:
-            lines.append(f"**所持FP** : {self.stats['dp']:,} {P}")
-        else:
-            lines.append(f"{e('alert')}財布を作成すると購入できるようになります。")
+        lines.append(f"**所持FP** : {self.stats['dp']:,} {P}")
         lines.append(f"**カテゴリー** : {e(KIND_ICON[self.kind])}{config.ITEM_KINDS[self.kind]}")
 
         item = self.selected_item()
@@ -141,7 +138,7 @@ class ShopView(discord.ui.View):
             lines.append(f"- **価格** : {item['price']:,} {P}")
             if item["id"] in self.owned:
                 lines.append("- **状態** : " + (f"{e('equipped')}装備中" if self.equipped_id() == item["id"] else f"{e('check')}所持済み"))
-            elif self.stats["wallet"] and self.stats["dp"] < item["price"]:
+            elif self.stats["dp"] < item["price"]:
                 lines.append(f"- **状態** : FPが {item['price'] - self.stats['dp']:,} 足りません")
             lines.append("-# 下の画像は試着プレビューです")
         elif self.selected == "default":

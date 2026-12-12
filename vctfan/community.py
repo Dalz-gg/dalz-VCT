@@ -58,7 +58,6 @@ def member_json(member, row: dict, unlocked: list, items: dict, pstats: dict | N
     row = row or {}
     xp = _clamp(row.get("xp"), 0, BIG)
     level, xp_in, needed, _ = get_level_progress(xp)
-    wallet = bool(row.get("wallet"))
     title_item = items.get(row.get(EQUIP_COLUMNS["title"]))
     title = _text(title_item["value"] or title_item["name"], LIMITS["title"]) if title_item else ""
     name = _text(member.display_name, LIMITS["name"]) or _text(member.name, LIMITS["name"]) or f"ID {member.id}"
@@ -77,7 +76,7 @@ def member_json(member, row: dict, unlocked: list, items: dict, pstats: dict | N
         "xp": xp,
         "xp_in_level": _clamp(xp_in, 0, BIG),
         "xp_needed": _clamp(needed, 0, BIG),
-        "dp": _clamp(row.get("dp"), -BIG, BIG) if wallet else 0,
+        "dp": _clamp(row.get("dp"), -BIG, BIG),
         "messages": _clamp(row.get("messages"), 0, BIG),
         "vc_seconds": _clamp(row.get("vc_seconds"), 0, BIG),
         "daily_streak": _clamp(daily["streak"], 0, 1_000_000),

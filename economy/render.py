@@ -31,7 +31,6 @@ class CardData:
     total_xp: int
     rank: int
     dp: int
-    wallet: bool
     messages: int
     vc_seconds: int
     achievements: int
@@ -303,7 +302,7 @@ def render_profile_card(data: CardData) -> BytesIO:
     # --- LEVEL / RANK / FP ---
     y = 290
     cols = [("LEVEL", str(data.level)), ("RANK", f"#{data.rank}"),
-            ("DALZ POINTS", f"{data.dp:,}" if data.wallet else "財布未作成")]
+            ("FAN POINT", f"{data.dp:,}")]
     cx = x
     seps = []
     for i, (label, value) in enumerate(cols):

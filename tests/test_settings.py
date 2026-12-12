@@ -44,7 +44,7 @@ def test_legacy_guild_seeded_once(tmp_path):
         await settings.set_id(gid, "vc_log_channel", None)
         settings.clear_cache()
         assert await settings.get_id(gid, "vc_log_channel") is None
-        assert await settings.get_id(gid, "wallet_role") == settings.SETTINGS["wallet_role"].legacy
+        assert await settings.get_id(gid, "event_role") == settings.SETTINGS["event_role"].legacy
 
     asyncio.run(run())
 
@@ -82,9 +82,9 @@ def test_helpers_resolve_in_guild(tmp_path):
     async def run():
         g = FakeGuild(channels=[10], roles=[20])
         await settings.set_id(1, "bug_report_channel", 10)
-        await settings.set_id(1, "wallet_role", 20)
+        await settings.set_id(1, "event_role", 20)
         assert await settings.channel(g, "bug_report_channel") is g.channels[10]
-        assert await settings.role(g, "wallet_role") is g.roles[20]
+        assert await settings.role(g, "event_role") is g.roles[20]
         assert await settings.channel(g, "event_role_channel") is None
         assert await settings.channel_link(g, "bug_report_channel") == "https://discord.com/channels/1/10"
         assert await settings.channel_link(g, "event_role_channel") is None

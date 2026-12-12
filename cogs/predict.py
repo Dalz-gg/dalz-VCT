@@ -415,9 +415,6 @@ class PredictCog(commands.Cog):
         if not mine:
             return await interaction.response.send_message(f"{e('alert')}先にチームのボタンで予想を選んでください。", ephemeral=True)
         member = await EconomyDB.get_member(interaction.guild_id, interaction.user.id)
-        if not member["wallet"]:
-            return await interaction.response.send_message(
-                f"{e('cross')}財布を作成していないため、FPは賭けられません（チームを選ぶだけでも参加できます）。", ephemeral=True)
         await interaction.response.send_modal(BetModal(self, pred, mine["choice"], member["dp"], mine["bet"]))
 
     async def on_bet_submit(self, interaction: discord.Interaction, pid: int, choice: int, value: str):
@@ -432,7 +429,6 @@ class PredictCog(commands.Cog):
                 "no_pick": f"{e('alert')}先にチームのボタンで予想を選んでください。",
                 "changed": f"{e('alert')}予想したチームが変わっています。もう一度「FPを賭ける」から賭けてください。",
                 "min_bet": f"{e('cross')}{P.MIN_BET} FP 以上から賭けられます。",
-                "no_wallet": f"{e('cross')}財布を作成していないため、FPは賭けられません。",
                 "short": f"{e('cross')}FPが足りません（所持: {PT} {res.balance:,}）。",
             }[res.reason]
             return await interaction.response.send_message(msg, ephemeral=True)

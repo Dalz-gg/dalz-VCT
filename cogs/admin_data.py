@@ -35,7 +35,7 @@ async def member_embed(member: discord.Member) -> discord.Embed:
     embed = discord.Embed(title=f"{e('folder')}{member.display_name} のデータ", color=0x5865F2)
     embed.set_thumbnail(url=member.display_avatar.url)
     embed.add_field(name="レベル", value=f"Lv.{calculate_level_from_xp(stats['xp'])}（{stats['xp']:,} XP）", inline=True)
-    embed.add_field(name="FP", value=f"{stats['dp']:,} {P}\n財布: {'作成済み' if stats['wallet'] else '未作成'}", inline=True)
+    embed.add_field(name="FP", value=f"{stats['dp']:,} {P}", inline=True)
     embed.add_field(name="実績", value=f"{len(unlocked)} / {len(ACHIEVEMENTS)}", inline=True)
     embed.add_field(name="統計", value=f"メッセージ {stats['messages']:,}\nリアクション {stats['reactions']:,}\nVC {stats['vc_seconds'] // 3600}時間{stats['vc_seconds'] % 3600 // 60}分", inline=True)
     embed.add_field(name="デイリー", value=f"受取 {stats['daily_total']}回\n連続 {stats['daily_streak']}日（最長 {stats['best_streak']}日）\n最終 {last_daily}", inline=True)

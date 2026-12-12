@@ -5,7 +5,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
-from economy import config, member_actions, reply, settings
+from economy import config, member_actions, reply
 from economy.db import EconomyDB, LevelUp, get_level_progress, calculate_level_from_xp
 from economy.emojis import e, pe
 from economy.profile import build_profile_card
@@ -27,66 +27,57 @@ def format_vc_time(seconds) -> str:
 # ==========================================
 # 📝 UI
 # ==========================================
-class WalletView(discord.ui.View):
+class FpPanelView(discord.ui.View):
+    """FP の案内パネル。custom_id は昔の財布パネルのものをそのまま使う（設置済みのパネルのボタンも動く）"""
     def __init__(self):
         super().__init__(timeout=None)
-        self.create_wallet_button.emoji = pe("points")
         self.check_balance_button.emoji = pe("list")
-
-    @discord.ui.button(label="財布を作成する", style=discord.ButtonStyle.success, custom_id="wallet_create_button")
-    async def create_wallet_button(self, interaction: discord.Interaction, button: discord.ui.Button):
-        if not interaction.guild:
-            return await interaction.response.send_message(f"{e('cross')}サーバー内でのみ使用できます。", ephemeral=True)
-
-        created = await EconomyDB.create_wallet(interaction.guild.id, interaction.user.id)
-        role = await settings.role(interaction.guild, "wallet_role")
-        if role and role not in interaction.user.roles:
-            try:
-                await interaction.user.add_roles(role)
-            except discord.HTTPException as err:
-                print(f"ロール付与エラー: {err}")
-
-        if created:
-            interaction.client.dispatch("economy_activity", interaction.user, interaction.channel, True)
-            await interaction.response.send_message(
-                f"{e('check')}財布を作成しました。初回ボーナスとして {config.WALLET_START_BONUS} {P} を受け取りました。\n`/shop` で背景・フォント・称号を購入できます！",
-                ephemeral=True
-            )
-        else:
-            await interaction.response.send_message(f"{e('alert')}すでに財布は作成済みです。", ephemeral=True)
 
     @discord.ui.button(label="残高を確認する", style=discord.ButtonStyle.secondary, custom_id="wallet_balance_button")
     async def check_balance_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not interaction.guild:
-            return await interaction.response.send_message(f"{e('cross')}サーバー内でのみ使用できます。", ephemeral=True)
+            return await reply.error(interaction, f"{e('cross')}サーバー内でのみ使用できます。")
         stats = await EconomyDB.get_member(interaction.guild.id, interaction.user.id)
-        if not stats["wallet"]:
-            return await interaction.response.send_message(f"{e('alert')}まだ財布を作成していません。上のボタンから作成してください。", ephemeral=True)
         await interaction.response.send_message(f"{e('points')}現在の残高: **{stats['dp']:,} {P}**", ephemeral=True)
 
 
-def wallet_panel_embed() -> discord.Embed:
+class LegacyWalletView(discord.ui.View):
+    """財布の廃止前に設置されたパネルの「財布を作成する」ボタン用（新しいパネルには出さない）"""
+    def __init__(self):
+        super().__init__(timeout=None)
+
+    @discord.ui.button(label="財布を作成する", style=discord.ButtonStyle.success, custom_id="wallet_create_button")
+    async def create_wallet_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not interaction.guild:
+            return await reply.error(interaction, f"{e('cross')}サーバー内でのみ使用できます。")
+        stats = await EconomyDB.get_member(interaction.guild.id, interaction.user.id)
+        await interaction.response.send_message(
+            f"{e('check')}財布の作成は不要になりました。FPは最初から貯まります。\n現在の残高: **{stats['dp']:,} {P}**", ephemeral=True)
+
+
+def fp_panel_embed() -> discord.Embed:
     return discord.Embed(
         description=(
-            f"## {e('points')}FAN Point の財布\n"
-            "財布を作るとサーバーでの活動で **FAN Point (FP)** が貯まり、\n"
+            f"## {e('points')}FAN Point（FP）\n"
+            "サーバーでの活動で **FAN Point (FP)** が貯まります。\n"
             "`/shop` でプロフィールカードの **背景・フォント・称号・テーマカラー** を購入できます。\n\n"
-            "**FPの貯め方**\n"
+            "### FPの貯め方\n"
+            f"- はじめに **{config.START_BONUS:,} {P}** を受け取れます\n"
             "- `/daily` のデイリー報酬（連続ログインでボーナス）\n"
             "- レベルアップ報酬\n"
             "- チャットやVCでの活動\n"
             "- 予想やイベントの報酬\n\n"
-            f"{e('alert')}**注意**\n"
-            "リアルマネーとは一切関係がありません。この通貨はサーバー内でのみ有効です。また、リアルマネーとのトレードは禁止されています。\n\n"
-            f"初回ボーナスは **{config.WALLET_START_BONUS:,} {P}** です。"
+            f"### {e('alert')}注意\n"
+            "リアルマネーとは一切関係がありません。この通貨はサーバー内でのみ有効です。また、リアルマネーとのトレードは禁止されています。"
         ),
         color=discord.Color.default()
     )
 
 
-@sticky_panel("wallet_panel", "財布作成パネル")
-async def build_wallet_panel(bot, channel):
-    return {"embed": wallet_panel_embed(), "view": WalletView()}
+# 種類名 wallet_panel は設置済みのパネルとの互換のため変えない
+@sticky_panel("wallet_panel", "FPの案内パネル")
+async def build_fp_panel(bot, channel):
+    return {"embed": fp_panel_embed(), "view": FpPanelView()}
 
 
 # ==========================================
@@ -228,10 +219,7 @@ class CardCog(commands.Cog):
         stats = await EconomyDB.get_member(interaction.guild.id, interaction.user.id)
         level, xp_in_level, needed, progress = get_level_progress(stats["xp"])
         lines = [f"## {config.XP_EMOJI} デイリー報酬を受け取りました！", f"- **XP** : +{result.xp}"]
-        if result.dp:
-            lines.append(f"- **FP** : +{result.dp:,} {P}")
-        else:
-            lines.append("- **FP** : 財布を作成するとFPも受け取れます")
+        lines.append(f"- **FP** : +{result.dp:,} {P}")
         lines.append(f"- **連続ログイン** : {e('flame')}{result.streak}日目")
         lines.append(f"- **Level {level}** : {progress_bar(progress)} {int(progress * 100)}% ({xp_in_level}/{needed})")
         if result.level_up and result.level_up.dp_reward:
@@ -254,7 +242,7 @@ class CardCog(commands.Cog):
         if not interaction.guild:
             return await interaction.response.send_message(f"{e('cross')}サーバー内でのみ使用できます。", ephemeral=True)
         col = category.value
-        rows = await EconomyDB.get_top(interaction.guild.id, col, limit=50, wallet_only=(col == "dp"))
+        rows = await EconomyDB.get_top(interaction.guild.id, col, limit=50)
         rows = [r for r in rows if interaction.guild.get_member(int(r["user_id"]))][:10]
         if not rows:
             return await reply.error(interaction, f"{e('chart')}ランキングの対象となるメンバーがいません。")
@@ -276,28 +264,6 @@ class CardCog(commands.Cog):
         embed = discord.Embed(title=f"{e('trophy')}ランキング: {category.name}", description="\n\n".join(lines), color=discord.Color.gold())
         await interaction.followup.send(embed=embed)
 
-    # --- 財布 ---
-    @app_commands.command(name="wallet_create", description="[管理者] 財布作成パネルを設置します")
-    @app_commands.default_permissions(administrator=True)
-    async def wallet_create(self, interaction: discord.Interaction):
-        await interaction.channel.send(**await build_wallet_panel(self.bot, interaction.channel))
-        await interaction.response.send_message(f"{e('check')}パネルを設置しました。", ephemeral=True)
-
-    @app_commands.command(name="wallet_delete", description="[管理者] 指定したメンバーの財布を削除し、FPを0にします")
-    @app_commands.describe(member="財布を削除するメンバー")
-    @app_commands.default_permissions(administrator=True)
-    async def wallet_delete(self, interaction: discord.Interaction, member: discord.Member):
-        await interaction.response.defer(ephemeral=True)
-        role = await settings.role(interaction.guild, "wallet_role")
-        if role and role in member.roles:
-            try:
-                await member.remove_roles(role)
-            except discord.HTTPException as err:
-                print(f"ロール剥奪エラー: {err}")
-        await EconomyDB.delete_wallet(interaction.guild.id, member.id)
-        await EconomyDB.log_admin(interaction.guild.id, interaction.user.id, member.id, "財布", "財布を削除（FPを0に）")
-        await interaction.followup.send(f"{e('check')}{member.mention} の財布を削除し、FPをリセットしました。", ephemeral=True)
-
     # --- レベルアップ通知設定 ---
     @app_commands.command(name="levelup_notify", description="[管理者] レベルアップ通知の送り先を設定します")
     @app_commands.describe(mode="通知の送り先", channel="mode が「指定チャンネル」のときの送信先")
@@ -313,7 +279,7 @@ class CardCog(commands.Cog):
         await interaction.response.send_message(f"{e('check')}レベルアップ通知: {where}", ephemeral=True)
 
     # --- FP / XP 管理 ---
-    async def _resolve_targets(self, interaction, member, role, wallet_only):
+    async def _resolve_targets(self, interaction, member, role):
         if member is None and role is None:
             await interaction.response.send_message(f"{e('cross')}メンバーまたはロールのいずれかを指定してください。", ephemeral=True)
             return None
@@ -321,18 +287,15 @@ class CardCog(commands.Cog):
             await interaction.response.send_message(f"{e('cross')}メンバーとロールを同時に指定することはできません。", ephemeral=True)
             return None
         targets = [member] if member else [m for m in role.members if not m.bot]
-        if wallet_only:
-            targets = [t for t in targets if (await EconomyDB.get_member(interaction.guild.id, t.id))["wallet"]]
         if not targets:
-            msg = f"{e('cross')}対象メンバーが見つからないか、財布を作成していません。" if wallet_only else f"{e('cross')}対象メンバーが見つかりません。"
-            await interaction.response.send_message(msg, ephemeral=True)
+            await interaction.response.send_message(f"{e('cross')}対象メンバーが見つかりません。", ephemeral=True)
             return None
         return targets
 
     async def _process_dp(self, interaction, amount, mode, member, role):
         if amount < 0:
             return await interaction.response.send_message(f"{e('cross')}負の値は指定できません。", ephemeral=True)
-        targets = await self._resolve_targets(interaction, member, role, wallet_only=True)
+        targets = await self._resolve_targets(interaction, member, role)
         if not targets:
             return
         await interaction.response.defer()
@@ -367,7 +330,7 @@ class CardCog(commands.Cog):
     async def _process_xp(self, interaction, amount, member, role):
         if amount == 0:
             return await interaction.response.send_message(f"{e('cross')}0以外を指定してください。", ephemeral=True)
-        targets = await self._resolve_targets(interaction, member, role, wallet_only=False)
+        targets = await self._resolve_targets(interaction, member, role)
         if not targets:
             return
         await interaction.response.defer()
@@ -393,4 +356,5 @@ class CardCog(commands.Cog):
 
 async def setup(bot):
     await bot.add_cog(CardCog(bot))
-    bot.add_view(WalletView())
+    bot.add_view(FpPanelView())
+    bot.add_view(LegacyWalletView())
