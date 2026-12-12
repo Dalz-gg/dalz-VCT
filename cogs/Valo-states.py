@@ -5,7 +5,7 @@ import aiohttp
 import aiosqlite
 import asyncio
 import os
-from economy import settings
+from economy import reply, settings
 from economy.emojis import e as em, pe, set_emojis
 
 # --- 設定 ---
@@ -230,23 +230,29 @@ class ValoStats(commands.Cog):
         await interaction.channel.send(embed=embed, view=ValoPortalView(self))
         await interaction.response.send_message(f"{em('check')}ポータルを設置しました。", ephemeral=True)
 
+    @staticmethod
+    def no_id_text(interaction, user) -> str:
+        if user.id != interaction.user.id:
+            return f"{em('cross')}{user.display_name} さんはVALORANTのIDを登録していません。"
+        return f"{em('cross')}VALORANTのIDが登録されていません。VALORANTポータルの「ID登録・変更」から先に登録してください。"
+
     async def handle_valo_status(self, interaction, mode=None, user=None, ephemeral=True):
-        if not interaction.response.is_done():
-            await interaction.response.defer(ephemeral=ephemeral)
         info = await self.get_riot_id(user.id)
         if not info:
-            return await interaction.followup.send(f"{em('cross')}ID登録を先に行ってください。", ephemeral=ephemeral)
+            return await reply.error(interaction, self.no_id_text(interaction, user))
+        if not interaction.response.is_done():
+            await interaction.response.defer(ephemeral=ephemeral)
         view = ValoStatusView(user, info[0], info[1], mode)
         await view.fetch_matches()
         view.update_buttons()
         await interaction.followup.send(embed=view.generate_embed(), view=view, ephemeral=ephemeral)
 
     async def handle_valo_rank(self, interaction, user=None, ephemeral=True):
-        if not interaction.response.is_done():
-            await interaction.response.defer(ephemeral=ephemeral)
         info = await self.get_riot_id(user.id)
         if not info:
-            return await interaction.followup.send(f"{em('cross')}ID登録を先に行ってください。", ephemeral=ephemeral)
+            return await reply.error(interaction, self.no_id_text(interaction, user))
+        if not interaction.response.is_done():
+            await interaction.response.defer(ephemeral=ephemeral)
             
         name, tag = info
         headers = {"Authorization": API_KEY}
@@ -257,7 +263,7 @@ class ValoStats(commands.Cog):
             res_match = await session.get(f"https://api.henrikdev.xyz/valorant/v3/matches/ap/{name}/{tag}?size=20", headers=headers)
             
             if res_mmr.status != 200:
-                return await interaction.followup.send(f"{em('cross')}APIエラーが発生しました。", ephemeral=ephemeral)
+                return await reply.error(interaction, f"{em('cross')}ランクを取得できませんでした。少し時間をおいて試してください。")
                 
             mmr_data = (await res_mmr.json()).get("data", {})
             rank_full = mmr_data.get("currenttierpatched", "Unranked")

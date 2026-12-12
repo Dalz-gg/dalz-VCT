@@ -14,7 +14,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
-from economy import config
+from economy import config, reply
 from economy.emojis import e as em, set_emojis
 from vctfan import client, render
 
@@ -229,7 +229,7 @@ class VCTCog(commands.Cog):
         await interaction.response.defer()
         data = await self.matches()
         if data is None:
-            return await interaction.followup.send(f"{em('cross')}VCT FAN に接続できませんでした。")
+            return await reply.error(interaction, f"{em('cross')}VCT FAN に接続できませんでした。少し時間をおいて試してください。")
         ms = render.by_region(data.get("results") or [], region)
         await interaction.followup.send(embeds=render.list_embeds(ms, "最近の結果"))
 
@@ -239,7 +239,7 @@ class VCTCog(commands.Cog):
         await interaction.response.defer()
         data = await self.matches()
         if data is None:
-            return await interaction.followup.send(f"{em('cross')}VCT FAN に接続できませんでした。")
+            return await reply.error(interaction, f"{em('cross')}VCT FAN に接続できませんでした。少し時間をおいて試してください。")
         ms = render.by_region((data.get("live") or []) + (data.get("upcoming") or []), region)
         await interaction.followup.send(embeds=render.list_embeds(ms, "これからの試合"))
 

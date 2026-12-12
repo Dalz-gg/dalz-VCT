@@ -5,7 +5,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
-from economy import config, settings
+from economy import config, reply, settings
 from economy.db import EconomyDB, LevelUp, get_level_progress, calculate_level_from_xp
 from economy.emojis import e, pe
 from economy.profile import build_profile_card
@@ -253,12 +253,12 @@ class CardCog(commands.Cog):
     async def ranking_cmd(self, interaction: discord.Interaction, category: app_commands.Choice[str]):
         if not interaction.guild:
             return await interaction.response.send_message(f"{e('cross')}サーバー内でのみ使用できます。", ephemeral=True)
-        await interaction.response.defer()
         col = category.value
         rows = await EconomyDB.get_top(interaction.guild.id, col, limit=50, wallet_only=(col == "dp"))
         rows = [r for r in rows if interaction.guild.get_member(int(r["user_id"]))][:10]
         if not rows:
-            return await interaction.followup.send("ランキングの対象となるメンバーがいません。")
+            return await reply.error(interaction, f"{e('chart')}ランキングの対象となるメンバーがいません。")
+        await interaction.response.defer()
 
         lines = []
         for i, row in enumerate(rows, 1):

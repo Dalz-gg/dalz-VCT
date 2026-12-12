@@ -39,7 +39,7 @@ class IntroModal(discord.ui.Modal, title="自己紹介を書く"):
         intro = intro or {}
         # Discordのフォームは入力欄が5個までなので、遊べる時間とプレイスタイルは1欄にまとめている
         self.nickname = discord.ui.TextInput(label="名前", max_length=20, required=False,
-                                             default=intro.get("nickname"), placeholder="例: だいち（空欄ならサーバーでの表示名）")
+                                             default=intro.get("nickname"), placeholder="空欄ならサーバーでの表示名")
         self.personality = discord.ui.TextInput(label="性格を一言で", max_length=30, required=False,
                                                 default=intro.get("personality"), placeholder="例: マイペースな負けず嫌い")
         self.games = discord.ui.TextInput(label="好きなゲーム", max_length=60, required=False,
