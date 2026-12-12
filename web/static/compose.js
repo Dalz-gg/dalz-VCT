@@ -50,16 +50,34 @@ export async function composePage(context) {
   return [...pageHead("COMPOSE // メッセージ作成", state.data.guild.name), root];
 }
 
+// プレビューは常に見えるようにする: 広い画面では右側に貼り付いてスクロールしてもついてくる。
+// 狭い画面では右下の「プレビュー」ボタンで、下から出るシートに表示する
 function paint() {
-  const { el } = ctx;
+  const { el, icon } = ctx;
   cs.preview = el("div", { class: "dc-preview" });
   cs.meter = el("div", { class: "meter" });
+  const side = el("div", { class: "compose-side", id: "compose-preview" });
+  const fab = el("button", { class: "preview-fab cut", type: "button", "aria-controls": "compose-preview", "aria-expanded": "false" },
+    icon("eye"), "プレビュー");
+  const closeBtn = el("button", { class: "close preview-close", type: "button", "aria-label": "プレビューを閉じる" }, icon("cross"));
+  const setOpen = (open) => {
+    side.classList.toggle("open", open);
+    fab.setAttribute("aria-expanded", String(open));
+    if (open) closeBtn.focus({ preventScroll: true });
+    else if (document.activeElement && side.contains(document.activeElement)) fab.focus({ preventScroll: true });
+  };
+  fab.onclick = () => setOpen(!side.classList.contains("open"));
+  closeBtn.onclick = () => setOpen(false);
+  side.addEventListener("keydown", (e) => { if (e.key === "Escape" && side.classList.contains("open")) setOpen(false); });
+  side.append(el("section", { class: "card cut sticky", "aria-label": "プレビュー" },
+    el("div", { class: "card-head compact" }, icon("eye"), el("h2", { text: "プレビュー" }), el("span", { class: "live-dot", title: "入力するとすぐ反映されます" }, "LIVE"), closeBtn),
+    cs.meter, cs.preview));
   cs.root.replaceChildren(
     postsCard(),
     el("div", { class: "compose-grid" },
       el("div", { class: "compose-edit" }, editorCard(), sendCard()),
-      el("div", { class: "compose-side" }, el("section", { class: "card cut sticky" },
-        el("div", { class: "card-head compact" }, ctx.icon("eye"), el("h2", { text: "プレビュー" })), cs.meter, cs.preview))),
+      side),
+    fab,
   );
   refresh();
 }

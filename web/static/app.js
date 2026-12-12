@@ -7,13 +7,17 @@ const app = document.getElementById("app");
 const KIND_ICON = { background: "image", font: "font", title: "tag", color: "palette" };
 const MODE_LABEL = { same: "達成した場所", channel: "指定チャンネル", off: "通知しない" };
 
+// [キー, アイコン, 名前, メニューに出す説明]
 const TABS = [
-  ["home", "board", "ホーム"], ["members", "users", "メンバー"], ["achievements", "trophy", "実績"],
-  ["shop", "cart", "ショップ"], ["compose", "megaphone", "投稿"], ["settings", "gear", "設定"], ["logs", "list", "操作ログ"],
+  ["home", "board", "ホーム", "サーバーの概要"], ["members", "users", "メンバー", "一覧・詳細・編集"],
+  ["achievements", "trophy", "実績", "カテゴリーごとの達成状況"], ["shop", "cart", "ショップ", "商品の登録・編集"],
+  ["compose", "megaphone", "投稿", "埋め込み・V2メッセージを作って送る"], ["settings", "gear", "BOT設定", "通知・パネル・BOTが使うチャンネル"],
+  ["discord", "shield", "サーバー設定", "Discordサーバーの名前・アイコンなど"], ["logs", "list", "操作ログ", "運営の操作の記録"],
 ];
 const state = {
   me: null, guildId: null, data: null, items: [], tab: "home", kind: "all", showOff: true,
   memberId: null, memberQuery: "", memberSort: "xp", memberPage: 0, memberTab: "timeline", renderId: 0, settingsPage: 0,
+  achCat: null, memberAchCat: null,
 };
 
 // ---------- 小さな部品 ----------
@@ -38,6 +42,75 @@ function el(tag, props = {}, ...children) {
 let iconVersion = "";
 const icon = (key, cls = "ico") => el("img", { class: cls, src: `/icons/${key}.png${iconVersion ? `?v=${iconVersion}` : ""}`, alt: "" });
 const fmt = (n) => Number(n).toLocaleString("ja-JP");
+
+// ---------- 動き（短く・控えめに。「視差効果を減らす」設定のときは動かさない） ----------
+const reduceMotion = () => !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+let enterTimer = null;
+const clean = (nodes) => nodes.filter((n) => n !== null && n !== undefined && n !== false);
+let shownKey = "";
+
+// ページを入れ替える。別のページに移ったときだけ、カードを順に浮かび上がらせて数字を数え上げる
+function present(page, nodes) {
+  const key = `${state.guildId}/${state.tab}/${state.memberId || ""}`;
+  const fresh = key !== shownKey;
+  shownKey = key;
+  page.replaceChildren(...clean(nodes));
+  if (fresh) enter(page);
+}
+
+function enter(root) {
+  if (reduceMotion()) return;
+  [...root.children].forEach((child, i) => child.style.setProperty("--i", Math.min(i, 8)));
+  root.querySelectorAll(".tiles, .grid, .items, .cat-grid, .home-grid").forEach((group) =>
+    [...group.children].forEach((child, j) => child.style.setProperty("--j", Math.min(j, 10))));
+  root.classList.remove("enter");
+  void root.offsetWidth;  // アニメーションを最初からやり直す
+  root.classList.add("enter");
+  clearTimeout(enterTimer);
+  enterTimer = setTimeout(() => root.classList.remove("enter"), 2200);
+  root.querySelectorAll("[data-count]").forEach(countUp);
+}
+
+// ページの一部（サブタブ・カテゴリー）を入れ替えるときの、軽いフェード
+function swap(box, nodes) {
+  box.replaceChildren(...clean(nodes));
+  if (reduceMotion()) return;
+  [...box.children].forEach((child, i) => child.style.setProperty("--k", Math.min(i, 10)));
+  box.classList.remove("reveal");
+  void box.offsetWidth;
+  box.classList.add("reveal");
+}
+
+// 数字を 0 から数え上げる（data-count に最終の値）
+function countUp(node) {
+  const target = Number(node.dataset.count);
+  if (!Number.isFinite(target) || target <= 0 || reduceMotion()) return;
+  const started = performance.now();
+  const duration = 900;
+  node.textContent = "0";
+  const step = (now) => {
+    const t = Math.min(1, (now - started) / duration);
+    node.textContent = fmt(Math.round(target * (1 - (1 - t) ** 3)));
+    if (t < 1 && node.isConnected) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+const countNum = (n, unit = "") => el("span", { class: "num-roll" }, el("span", { "data-count": n }, fmt(n)),
+  unit ? el("small", { class: "unit", text: unit.trim() }) : null);
+
+// 読み込み中の骨組み（ページの形に近いもの）
+function skeleton() {
+  const kind = state.memberId ? "member" : state.tab;
+  const bone = (cls, style) => el("div", { class: `sk ${cls}`, style });
+  const cardBones = (n) => el("div", { class: "sk-grid" }, Array.from({ length: n }, () =>
+    el("div", { class: "sk-card cut" }, bone("sk-line w40"), bone("sk-line w90"), bone("sk-line w70"), bone("sk-line w80"))));
+  const head = el("div", { class: "sk-head" }, bone("sk-line sk-eyebrow"), bone("sk-title"));
+  const parts = { member: [bone("sk-hero cut"), cardBones(2)],
+    home: [bone("sk-hero cut"), el("div", { class: "sk-tiles" }, Array.from({ length: 6 }, () => bone("sk-tile cut"))), cardBones(3)],
+    members: [head, bone("sk-bar"), el("div", { class: "sk-card cut" }, Array.from({ length: 8 }, () => bone("sk-line w100 tall")))],
+  }[kind] || [head, cardBones(kind === "achievements" ? 6 : 3)];
+  return el("div", { class: "skeleton", "aria-busy": "true", "aria-label": "読み込み中" }, ...parts);
+}
 
 function toast(message, kind = "check") {
   const node = el("div", { class: "toast cut" }, icon(kind), el("span", { text: message }));
@@ -90,28 +163,112 @@ function renderLogin() {
   );
 }
 
-// ---------- 全体の枠 ----------
+// ---------- 全体の枠（固定のヘッダー・タブ・ハンバーガーメニュー） ----------
+let shellCleanup = null;
+let focusMainAfterRoute = false;
+
+function guildSelect(onchange) {
+  return el("select", { class: "input", "aria-label": "サーバーを切り替える", onchange: (e) => onchange(e.target.value) },
+    state.me.guilds.map((g) => el("option", { value: g.id, selected: g.id === state.guildId, text: g.name })));
+}
+
 function renderShell() {
+  shellCleanup?.();
   const { me } = state;
   const guild = me.guilds.find((g) => g.id === state.guildId);
-  const select = el("select", { class: "input", "aria-label": "サーバー", onchange: (e) => openGuild(e.target.value) },
-    me.guilds.map((g) => el("option", { value: g.id, selected: g.id === state.guildId, text: g.name })));
-  const tabs = TABS;
+  const current = TABS.find(([key]) => key === state.tab) || TABS[0];
+  const hrefOf = (key) => `#/${state.guildId}/${key}`;
 
-  app.replaceChildren(
+  const burger = el("button", { class: "burger", type: "button", "aria-label": "メニューを開く", "aria-expanded": "false", "aria-controls": "nav-drawer" },
+    el("span"), el("span"), el("span"));
+  const drawer = navDrawer(guild, burger, hrefOf);
+  burger.onclick = () => drawer.open();
+
+  const head = el("div", { class: "shell-head" },
     el("header", { class: "topbar" },
-      el("a", { class: "brand", href: "#" }, el("span", { class: "brand-mark cut" }),
+      burger,
+      el("a", { class: "brand", href: hrefOf("home"), "aria-label": `${me.brand} ホーム` }, el("span", { class: "brand-mark cut" }),
         el("span", { class: "brand-name" }, me.brand, el("small", { text: "DASHBOARD" }))),
+      el("div", { class: "crumb" }, icon(current[1]), el("span", { text: current[2] })),
       el("div", { class: "spacer" }),
-      el("div", { class: "guild-switch" }, guild?.icon ? el("img", { class: "cut", src: guild.icon, alt: "" }) : null, select),
+      el("div", { class: "guild-switch" }, guild?.icon ? el("img", { class: "cut", src: guild.icon, alt: "" }) : null, guildSelect(openGuild)),
       el("div", { class: "user" }, el("img", { class: "cut", src: me.user.avatar, alt: "" }),
         el("span", { class: "name", text: me.user.name }),
-        el("a", { class: "btn ghost cut", href: "/logout", title: "ログアウト" }, "ログアウト")),
-    ),
-    el("nav", { class: "tabs" }, tabs.map(([key, ico, label]) =>
-      el("button", { class: `tab${state.tab === key ? " active" : ""}`, onclick: () => switchTab(key) }, icon(ico), label))),
-    el("main", { id: "page" }, el("div", { class: "boot" }, el("span", { class: "spinner" }))),
-  );
+        el("a", { class: "btn ghost cut", href: "/logout", title: "ログアウト" }, "ログアウト"))),
+    el("nav", { class: "tabs", "aria-label": "ページ" }, TABS.map(([key, ico, label]) =>
+      el("a", { class: `tab${state.tab === key ? " active" : ""}`, href: hrefOf(key), "aria-current": state.tab === key ? "page" : null },
+        icon(ico), label))));
+
+  app.replaceChildren(head, el("main", { id: "page", tabindex: "-1" }, skeleton()), ...drawer.nodes);
+
+  // 固定ヘッダーの高さ（投稿のプレビューなど、ヘッダーの下に貼り付けるものが使う）
+  const setHeight = () => document.documentElement.style.setProperty("--head-h", `${head.offsetHeight}px`);
+  setHeight();
+  const observer = window.ResizeObserver ? new ResizeObserver(setHeight) : null;
+  observer?.observe(head);
+  shellCleanup = () => { observer?.disconnect(); drawer.close(false); };
+}
+
+// ハンバーガーメニュー: Escで閉じる・Tabはメニューの中だけを回る・閉じたら開いたボタンに戻る
+function navDrawer(guild, opener, hrefOf) {
+  const scrim = el("div", { class: "nav-scrim", hidden: true });
+  const closeBtn = el("button", { class: "close", type: "button", "aria-label": "メニューを閉じる" }, icon("cross"));
+  const links = TABS.map(([key, ico, label, desc]) =>
+    el("a", { class: `nav-link${state.tab === key ? " active" : ""}`, href: hrefOf(key), "aria-current": state.tab === key ? "page" : null,
+      onclick: () => { focusMainAfterRoute = true; close(false); } },
+      icon(ico), el("span", { class: "grow" }, el("b", { text: label }), el("small", { text: desc })), el("span", { class: "nav-arrow" })));
+  const panel = el("aside", { class: "nav-drawer", id: "nav-drawer", role: "dialog", "aria-modal": "true", "aria-label": "メニュー", hidden: true },
+    el("div", { class: "nav-head" }, el("span", { class: "brand-mark cut" }),
+      el("span", { class: "brand-name" }, state.me.brand, el("small", { text: "DASHBOARD" })), el("div", { class: "spacer" }), closeBtn),
+    el("div", { class: "nav-body" },
+      el("div", { class: "nav-section", text: "SERVER // サーバー" }),
+      el("div", { class: "nav-guild" }, guild?.icon ? el("img", { class: "cut", src: guild.icon, alt: "" }) : el("span", { class: "nav-guild-ph cut" }),
+        guildSelect((id) => { focusMainAfterRoute = true; close(false); openGuild(id); })),
+      el("div", { class: "nav-section", text: "PAGES // ページ" }),
+      el("nav", { class: "nav-links", "aria-label": "ページ" }, links)),
+    el("div", { class: "nav-foot" }, el("img", { class: "cut", src: state.me.user.avatar, alt: "" }),
+      el("span", { class: "grow", text: state.me.user.name }),
+      el("a", { class: "btn ghost cut sm", href: "/logout" }, "ログアウト")));
+  let isOpen = false;
+  let hideTimer = null;
+
+  const focusables = () => [...panel.querySelectorAll("a[href], button:not([disabled]), select, input")].filter((n) => n.offsetParent !== null);
+  function onKey(e) {
+    if (e.key === "Escape") { e.preventDefault(); close(); return; }
+    if (e.key !== "Tab") return;
+    const list = focusables();
+    if (!list.length) return;
+    const first = list[0], last = list[list.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  }
+  function open() {
+    if (isOpen) return;
+    isOpen = true;
+    clearTimeout(hideTimer);
+    scrim.hidden = panel.hidden = false;
+    void panel.offsetWidth;
+    scrim.classList.add("open");
+    panel.classList.add("open");
+    opener.setAttribute("aria-expanded", "true");
+    document.body.classList.add("no-scroll");
+    document.addEventListener("keydown", onKey);
+    (panel.querySelector(".nav-link.active") || closeBtn).focus();
+  }
+  function close(restore = true) {
+    if (!isOpen) return;
+    isOpen = false;
+    scrim.classList.remove("open");
+    panel.classList.remove("open");
+    opener.setAttribute("aria-expanded", "false");
+    document.body.classList.remove("no-scroll");
+    document.removeEventListener("keydown", onKey);
+    hideTimer = setTimeout(() => { scrim.hidden = panel.hidden = true; }, reduceMotion() ? 0 : 240);
+    if (restore) opener.focus();
+  }
+  closeBtn.onclick = () => close();
+  scrim.onclick = () => close();
+  return { nodes: [scrim, panel], open, close };
 }
 
 function pageHead(eyebrow, title, ...right) {
@@ -129,7 +286,7 @@ function go(hash) {
   else location.hash = hash;  // → hashchange で route() が呼ばれる
 }
 const switchTab = (tab) => go(`#/${state.guildId}/${tab}`);
-const openMember = (id) => { state.memberTab = "timeline"; go(`#/${state.guildId}/members/${id}`); };
+const openMember = (id) => { state.memberTab = "timeline"; state.memberAchCat = null; go(`#/${state.guildId}/members/${id}`); };
 const openGuild = (id) => go(`#/${id}/${state.memberId ? "home" : state.tab}`);
 
 async function route() {
@@ -139,12 +296,18 @@ async function route() {
   try { saved = localStorage.getItem("dz-guild"); } catch {}
   const guildId = ids.includes(hashGuild) ? hashGuild : ids.includes(saved) ? saved : ids[0];
   state.tab = TABS.some(([key]) => key === hashTab) ? hashTab : "home";
-  state.memberId = state.tab === "members" && /^\d+$/.test(hashMember || "") ? hashMember : null;
+  const memberId = state.tab === "members" && /^\d+$/.test(hashMember || "") ? hashMember : null;
+  if (memberId !== state.memberId) state.memberAchCat = null;
+  state.memberId = memberId;
   const changed = guildId !== state.guildId;
   state.guildId = guildId;
   try { localStorage.setItem("dz-guild", guildId); } catch {}
   renderShell();
   window.scrollTo(0, 0);
+  if (focusMainAfterRoute) {  // メニューから移ったら、読み上げ・キーボードの位置をページの先頭に
+    focusMainAfterRoute = false;
+    document.getElementById("page")?.focus({ preventScroll: true });
+  }
   if (changed || !state.data) {
     state.data = null;
     await loadGuild();
@@ -170,12 +333,13 @@ async function renderPage() {
   if (!page || !state.data) return;
   const id = ++state.renderId;
   const sync = { shop: shopPage, settings: settingsPage }[state.tab];
-  if (sync) return page.replaceChildren(...sync());
-  if (!page.querySelector(".page-head")) page.replaceChildren(el("div", { class: "boot" }, el("span", { class: "spinner" })));
+  if (sync && !state.memberId) return present(page, sync());
+  if (!page.querySelector(".page-head, .member-head, .hero")) page.replaceChildren(skeleton());
   try {
-    const build = state.memberId ? memberPage : { home: homePage, members: membersPage, achievements: achievementsPage, logs: logsPage, compose: composeTab }[state.tab];
+    const build = state.memberId ? memberPage
+      : { home: homePage, members: membersPage, achievements: achievementsPage, logs: logsPage, compose: composeTab, discord: discordPage }[state.tab];
     const nodes = await build();
-    if (id === state.renderId) page.replaceChildren(...nodes);
+    if (id === state.renderId) present(page, nodes);
   } catch (err) {
     if (id === state.renderId) page.replaceChildren(el("div", { class: "notice" }, icon("alert"), el("p", { text: err.message })));
   }
@@ -221,7 +385,7 @@ function card(iconKey, title, description, ...body) {
 function settingsPage() {
   const d = state.data;
   return [
-    ...pageHead("SETTINGS // サーバー設定", d.guild.name),
+    ...pageHead("SETTINGS // BOT設定", "BOT設定", el("div", { class: "muted", text: `${d.guild.name} ・ 通知・パネル・BOTが使うチャンネルとロール` })),
     el("div", { class: "grid" }, introCard(), notifyCard("levelup", "levelup", "レベルアップ通知", "レベルが上がったときのお知らせを送る場所"),
       notifyCard("achievement", "trophy", "実績解除の通知", "実績を解除したときのお知らせを送る場所"),
       panelCard("command_guide", "command", "コマンド一覧パネル", "種類ごとのボタンを押すと、その人だけに見えるコマンドのリストが出て、押すだけで実行できるパネルです。チャンネルの一番下に常に表示します。"),
@@ -584,7 +748,7 @@ function bar(ratio, color) {
 }
 function tile(iconKey, label, value, sub) {
   return el("div", { class: "tile cut" }, icon(iconKey),
-    el("div", {}, el("div", { class: "tile-label", text: label }), el("div", { class: "tile-value", text: value }),
+    el("div", {}, el("div", { class: "tile-label", text: label }), el("div", { class: "tile-value" }, value),
       sub ? el("div", { class: "tile-sub", text: sub }) : null));
 }
 function panel(iconKey, title, ...body) {
@@ -605,31 +769,88 @@ function logRow(log) {
 // ==========================================
 // ホーム
 // ==========================================
+function memberList(people, value, empty) {
+  return el("div", { class: "list" }, people.length ? people.map((p, i) =>
+    el("button", { class: "list-row clickable", onclick: () => openMember(p.id) }, medal(i + 1), avatar(p.avatar, "avatar sm"),
+      el("div", { class: "grow" }, el("b", { text: p.name }), value.sub ? value.sub(p) : null),
+      el("span", { class: "lv", text: value.main(p) }))) : el("div", { class: "empty", text: empty }));
+}
+
+// 設定がどこまで済んでいるか（BOT設定・ショップから集める）
+function setupItems() {
+  const d = state.data;
+  const conf = d.bot_settings.pages.flatMap((p) => p.items);
+  const confDone = conf.filter((it) => it.value && it.found !== false).length;
+  const onSale = state.items.filter((i) => i.active).length;
+  const notifyText = (n) => (n.mode === "off" ? "通知しない" : n.mode === "channel" ? channelName(n.channel_id) : "達成した場所");
+  return [
+    { done: confDone === conf.length, label: "BOTが使うチャンネル・ロール", text: `${confDone} / ${conf.length} 設定済み`, tab: "settings" },
+    { done: !!d.intro.channel_id, label: "自己紹介チャンネル", text: d.intro.channel_id ? channelName(d.intro.channel_id) : "未設定", tab: "settings" },
+    { done: d.notify.levelup.mode !== "off", label: "レベルアップ通知", text: notifyText(d.notify.levelup), tab: "settings" },
+    { done: d.notify.achievement.mode !== "off", label: "実績解除の通知", text: notifyText(d.notify.achievement), tab: "settings" },
+    { done: d.panels.length > 0, label: "ピン止めパネル", text: d.panels.length ? `${d.panels.length}個 設置中` : "未設置", tab: "settings" },
+    { done: onSale > 0, label: "ショップの商品", text: onSale ? `${onSale}個 販売中` : "販売中の商品なし", tab: "shop" },
+  ];
+}
+
 async function homePage() {
   const d = await api(`/api/guilds/${state.guildId}/overview`);
-  const s = d.stats;
+  const s = d.stats, g = d.guild;
+  const guild = state.me.guilds.find((x) => x.id === state.guildId);
   const maxLevel = Math.max(1, ...d.levels.map((l) => l.count));
+  const setup = setupItems();
+  const setupDone = setup.filter((x) => x.done).length;
+  const quick = [["compose", "megaphone", "投稿を作る"], ["members", "users", "メンバー"], ["settings", "gear", "BOT設定"], ["discord", "shield", "サーバー設定"]];
+
+  const hero = el("section", { class: "hero cut" },
+    el("div", { class: "hero-stripes", "aria-hidden": "true" }, el("i"), el("i"), el("i")),
+    el("div", { class: "hero-main" },
+      guild?.icon ? el("img", { class: "hero-icon cut", src: guild.icon, alt: "" }) : el("div", { class: "hero-icon cut ph", text: (state.data.guild.name || "?").slice(0, 1) }),
+      el("div", { class: "grow" },
+        el("div", { class: "eyebrow", text: "OVERVIEW // ホーム" }),
+        el("h1", { text: state.data.guild.name }),
+        el("div", { class: "hero-meta" },
+          el("span", {}, icon("users"), `${fmt(s.members)}人`),
+          g.created_at ? el("span", {}, icon("calendar"), `${fmtDate(g.created_at)} 作成`) : null,
+          el("span", {}, icon("bolt"), `ブースト Lv.${g.boost_tier}（${fmt(g.boosts)}）`),
+          el("span", {}, icon("chat"), `チャンネル ${fmt(g.channels)}`),
+          el("span", {}, icon("tag"), `ロール ${fmt(g.roles)}`)))),
+    el("div", { class: "hero-actions" }, quick.map(([key, ico, label]) =>
+      el("a", { class: "quick cut", href: `#/${state.guildId}/${key}` }, icon(ico), el("span", { text: label }), el("span", { class: "nav-arrow" })))));
+
+  const activeRate = s.members ? s.active / s.members : 0;
+  const tiles = el("div", { class: "tiles home-tiles" },
+    tile("users", "メンバー", countNum(s.members), `活動あり ${fmt(s.active)}人（${pct(activeRate)}）`),
+    tile("points", "FPの流通量", countNum(s.dp_total, " FP"), `1人平均 ${fmt(Math.round(s.dp_total / Math.max(1, s.members)))} FP`),
+    tile("chat", "メッセージ", countNum(s.messages), `1人平均 ${fmt(Math.round(s.messages / Math.max(1, s.active)))}件`),
+    tile("speaker", "VCの合計", countNum(s.vc_hours, "時間")),
+    tile("trophy", "実績の解除", countNum(s.achievements)),
+    tile("cart", "販売中の商品", countNum(s.items)));
+
+  const setupPanel = el("section", { class: "card cut span-2" },
+    el("div", { class: "card-head compact" }, icon("check"), el("h2", { text: "セットアップ" }),
+      el("span", { class: "muted", text: `${setupDone} / ${setup.length}` })),
+    bar(setupDone / setup.length),
+    el("div", { class: "setup-list" }, setup.map((x) =>
+      el("a", { class: "setup-row", href: `#/${state.guildId}/${x.tab}` },
+        el("span", { class: `dot${x.done ? " on" : " bad"}` }),
+        el("span", { class: "grow" }, el("b", { text: x.label }), el("small", { text: x.text })),
+        el("span", { class: "nav-arrow" })))));
+
   return [
-    ...pageHead("OVERVIEW // ホーム", state.data.guild.name),
-    el("div", { class: "tiles" },
-      tile("users", "メンバー", fmt(s.members), `活動あり ${fmt(s.active)}人`),
-      tile("points", "FPの流通量", `${fmt(s.dp_total)} FP`, `1人平均 ${fmt(Math.round(s.dp_total / Math.max(1, s.members)))} FP`),
-      tile("chat", "メッセージ", fmt(s.messages)),
-      tile("speaker", "VCの合計", `${fmt(s.vc_hours)}時間`),
-      tile("trophy", "実績の解除", fmt(s.achievements)),
-      tile("cart", "販売中の商品", fmt(s.items))),
-    el("div", { class: "grid" },
-      panel("levelup", "レベル TOP5",
-        el("div", { class: "list" }, d.top.length ? d.top.map((p, i) =>
-          el("button", { class: "list-row clickable", onclick: () => openMember(p.id) }, medal(i + 1), avatar(p.avatar, "avatar sm"),
-            el("div", { class: "grow" }, el("b", { text: p.name }), bar(p.progress)),
-            el("span", { class: "lv", text: `Lv.${p.level}` }))) : el("div", { class: "empty", text: "まだ活動の記録がありません。" }))),
+    hero,
+    tiles,
+    el("div", { class: "home-grid" },
+      panel("levelup", "レベル TOP5", memberList(d.top, { main: (p) => `Lv.${p.level}`, sub: (p) => bar(p.progress) }, "まだ活動の記録がありません。")),
+      panel("points", "FP TOP5", memberList(d.rich, { main: (p) => `${fmt(p.dp)} FP` }, "まだFPを持っている人がいません。")),
+      panel("user_add", "最近参加したメンバー", el("div", { class: "list" }, d.newest.length ? d.newest.map((p) =>
+        el("button", { class: "list-row clickable", onclick: () => openMember(p.id) }, avatar(p.avatar, "avatar sm"),
+          el("div", { class: "grow" }, el("b", { text: p.name }), el("small", { text: `@${p.username}` })),
+          el("span", { class: "muted small", text: fmtDate(p.joined_at) }))) : el("div", { class: "empty", text: "まだいません。" }))),
       panel("chart", "レベルの分布",
         el("div", { class: "hist" }, d.levels.map((l) =>
           el("div", { class: "hist-row" }, el("span", { class: "muted", text: l.label }), bar(l.count / maxLevel), el("b", { text: `${fmt(l.count)}人` }))))),
-      panel("list", "最近の運営の操作",
-        el("div", { class: "logs" }, d.logs.length ? d.logs.map(logRow) : el("div", { class: "empty", text: "操作はまだありません。" })),
-        el("div", { class: "actions" }, el("button", { class: "btn ghost cut", onclick: () => switchTab("logs") }, "すべて見る", icon("next"))))),
+      setupPanel),
   ];
 }
 
@@ -729,9 +950,13 @@ async function memberPage() {
   function show(key) {
     state.memberTab = key;
     subTabs.querySelectorAll("button").forEach((b) => b.classList.toggle("active", b.dataset.key === key));
-    body.replaceChildren(...{ timeline: timelineView, achievements: achievementsView, items: itemsView, intro: introView, edit: editView }[key]());
+    const view = { timeline: timelineView, achievements: achievementsView, items: itemsView, intro: introView, edit: editView }[key]();
+    if (body.isConnected) swap(body, view);  // 最初の表示はページ全体の動きにまかせる
+    else body.replaceChildren(...clean(view));
   }
-  for (const [key, ico, label] of tabs) subTabs.append(el("button", { "data-key": key, onclick: () => show(key) }, icon(ico), label));
+  for (const [key, ico, label] of tabs) {
+    subTabs.append(el("button", { "data-key": key, onclick: () => { if (key === "achievements" && state.memberTab === key) state.memberAchCat = null; show(key); } }, icon(ico), label));
+  }
 
   function timelineView() {
     const ICON = { dp: "points", achievement: "trophy", item: "bag", admin: "shield" };
@@ -745,35 +970,52 @@ async function memberPage() {
   }
 
   function achievementsView() {
-    const cats = new Map(d.categories.map((c) => [c.key, c]));
-    const groups = d.categories.map((c) => [c, d.achievements.filter((a) => a.category === c.key)]);
-    return groups.map(([c, list]) => el("div", { class: "ach-group" },
-      el("div", { class: "ach-cat" }, icon(`cat_${c.key}`), el("b", { text: c.name }),
-        el("span", { class: "muted", text: `${list.filter((a) => a.unlocked_at).length} / ${list.length}` })),
-      list.map((a) => {
-        const hidden = a.secret && !a.unlocked_at;
-        const btn = !d.can_edit ? null : a.unlocked_at
-          ? el("button", { class: "btn ghost cut sm" }, icon("trash"), "取り消し")
-          : el("button", { class: "btn ghost cut sm" }, icon("check"), "解除する");
-        if (btn) btn.onclick = () => {
-          if (a.unlocked_at) {
-            if (!confirm(`「${a.name}」の解除を取り消しますか？受け取った報酬はそのまま残ります。`)) return;
-            act(btn, `/achievements/${a.id}`, { method: "DELETE" });
-          } else {
-            if (!confirm(`「${a.name}」を解除しますか？報酬（+${a.reward_dp} FP / +${a.reward_xp} XP）も付与されます。`)) return;
-            act(btn, "/achievements", { method: "POST", json: { achievement: a.id } });
-          }
-        };
-        return el("div", { class: `ach-row${a.unlocked_at ? " done" : ""}` },
-          el("div", { class: "grow" },
-            el("div", {}, el("b", { text: hidden ? "？？？（シークレット）" : a.name })),
-            el("small", { class: "muted", text: hidden ? "条件は非公開です" : a.desc }),
-            bar(a.ratio, cats.get(a.category)?.color)),
-          el("div", { class: "ach-state" },
-            el("small", { class: a.unlocked_at ? "ok-text" : "muted", text: a.unlocked_at ? `${fmtDate(a.unlocked_at)} 達成` : a.label || "" }),
-            el("small", { class: "muted", text: `サーバー達成率 ${pct(a.rate)}` })),
-          btn);
-      })));
+    const groups = d.categories.map((c) => {
+      const list = d.achievements.filter((a) => a.category === c.key);
+      const got = list.filter((a) => a.unlocked_at).length;
+      return { ...c, list, ratio: list.length ? got / list.length : 0, main: `${got}`, mainSub: `/ ${list.length}`,
+        foot: got === list.length && list.length ? "コンプリート" : `あと ${list.length - got}個` };
+    }).filter((c) => c.list.length);
+    const row = (a, c) => {
+      const hidden = a.secret && !a.unlocked_at;
+      const btn = !d.can_edit ? null : a.unlocked_at
+        ? el("button", { class: "btn ghost cut sm" }, icon("trash"), "取り消し")
+        : el("button", { class: "btn ghost cut sm" }, icon("check"), "解除する");
+      if (btn) btn.onclick = () => {
+        if (a.unlocked_at) {
+          if (!confirm(`「${a.name}」の解除を取り消しますか？受け取った報酬はそのまま残ります。`)) return;
+          act(btn, `/achievements/${a.id}`, { method: "DELETE" });
+        } else {
+          if (!confirm(`「${a.name}」を解除しますか？報酬（+${a.reward_dp} FP / +${a.reward_xp} XP）も付与されます。`)) return;
+          act(btn, "/achievements", { method: "POST", json: { achievement: a.id } });
+        }
+      };
+      return el("div", { class: `ach-row${a.unlocked_at ? " done" : ""}`, style: `--cat:${c.color}` },
+        el("span", { class: "ach-mark", "aria-hidden": "true" }),
+        el("div", { class: "grow" },
+          el("div", {}, el("b", { text: hidden ? "？？？（シークレット）" : a.name })),
+          el("small", { class: "muted", text: hidden ? "条件は非公開です" : a.desc }),
+          bar(a.ratio, c.color)),
+        el("div", { class: "ach-state" },
+          el("small", { class: a.unlocked_at ? "ok-text" : "muted", text: a.unlocked_at ? `${fmtDate(a.unlocked_at)} 達成` : a.label || "" }),
+          el("small", { class: "muted", text: `サーバー達成率 ${pct(a.rate)}` })),
+        btn);
+    };
+    const all = d.achievements.length;
+    const recent = d.achievements.filter((a) => a.unlocked_at).sort((x, y) => y.unlocked_at.localeCompare(x.unlocked_at)).slice(0, 3);
+    const catOf = new Map(d.categories.map((c) => [c.key, c]));
+    const summary = el("div", { class: "ach-summary cut" },
+      el("div", { class: "ach-total" }, el("div", { class: "tile-label", text: "実績の達成" }),
+        el("div", { class: "tile-value" }, `${done}`, el("small", { text: ` / ${all}` })), bar(all ? done / all : 0)),
+      el("div", { class: "ach-recent" }, el("div", { class: "tile-label", text: "最近の解除" }),
+        recent.length ? recent.map((a) => el("div", { class: "recent-row" }, icon(`cat_${a.category}`),
+          el("span", { class: "grow", text: a.name }), el("small", { class: "muted", text: fmtDate(a.unlocked_at) })))
+          : el("div", { class: "empty", text: "まだ解除した実績はありません。" })));
+    return achBrowser({
+      groups, current: state.memberAchCat, summary,
+      onOpen: (key) => { state.memberAchCat = key; swap(body, achievementsView()); },
+      rows: (c) => c.list.map((a) => row(a, catOf.get(a.category) || c)),
+    });
   }
 
   function itemsView() {
@@ -836,20 +1078,231 @@ async function memberPage() {
 // ==========================================
 async function achievementsPage() {
   const d = await api(`/api/guilds/${state.guildId}/achievements`);
+  const groups = d.categories.filter((c) => c.achievements.length).map((c) => {
+    const avg = c.achievements.reduce((t, a) => t + a.rate, 0) / c.achievements.length;
+    const reached = c.achievements.filter((a) => a.count > 0).length;
+    return { ...c, list: c.achievements, ratio: avg, main: pct(avg), mainSub: "平均達成率",
+      foot: `${c.achievements.length}個 ・ 誰かが達成 ${reached}個` };
+  });
+  const all = d.categories.flatMap((c) => c.achievements);
+  const unlocks = all.reduce((t, a) => t + a.count, 0);
+  const avg = all.length ? all.reduce((t, a) => t + a.rate, 0) / all.length : 0;
+  const row = (a, c) => el("div", { class: "ach-row", style: `--cat:${c.color}` },
+    el("span", { class: "ach-mark", "aria-hidden": "true" }),
+    el("div", { class: "grow" },
+      el("div", {}, el("b", { text: a.name }), a.secret ? el("span", { class: "tag", text: "シークレット" }) : null,
+        !a.auto ? el("span", { class: "tag", text: "運営承認・イベント" }) : null),
+      el("small", { class: "muted", text: a.desc }),
+      bar(a.rate, c.color)),
+    el("div", { class: "ach-state" },
+      el("b", { text: pct(a.rate) }), el("small", { class: "muted", text: `${fmt(a.count)}人が達成` }),
+      el("small", { class: "muted", text: `+${fmt(a.reward_dp)} FP / +${a.reward_xp} XP${a.reward_title ? ` ・ 称号「${a.reward_title}」` : ""}` })));
+  const box = el("div");
+  const draw = () => achBrowser({
+    groups, current: state.achCat,
+    summary: el("div", { class: "tiles" },
+      tile("trophy", "実績の数", countNum(all.length), `${groups.length}カテゴリー`),
+      tile("users", "記録のあるメンバー", countNum(d.total)),
+      tile("check", "解除された回数", countNum(unlocks)),
+      tile("chart", "平均達成率", pct(avg))),
+    onOpen: (key) => { state.achCat = key; swap(box, draw()); window.scrollTo({ top: 0, behavior: reduceMotion() ? "auto" : "smooth" }); },
+    rows: (c) => c.list.map((a) => row(a, c)),
+  });
+  box.append(...draw());
   return [
     ...pageHead("ACHIEVEMENTS // 実績", "実績の達成状況", el("div", { class: "muted", text: `記録のあるメンバー ${fmt(d.total)}人` })),
-    ...d.categories.map((c) => el("section", { class: "card cut ach-section" },
-      el("div", { class: "card-head compact" }, icon(`cat_${c.key}`), el("h2", { text: c.name }),
-        el("span", { class: "muted", text: `${c.achievements.length}個` })),
-      el("div", { class: "list" }, c.achievements.map((a) => el("div", { class: "ach-row" },
-        el("div", { class: "grow" },
-          el("div", {}, el("b", { text: a.name }), a.secret ? el("span", { class: "tag", text: "シークレット" }) : null,
-            !a.auto ? el("span", { class: "tag", text: "運営承認・イベント" }) : null),
-          el("small", { class: "muted", text: a.desc }),
-          bar(a.rate, c.color)),
-        el("div", { class: "ach-state" },
-          el("b", { text: pct(a.rate) }), el("small", { class: "muted", text: `${fmt(a.count)}人が達成` }),
-          el("small", { class: "muted", text: `+${fmt(a.reward_dp)} FP / +${a.reward_xp} XP${a.reward_title ? ` ・ 称号「${a.reward_title}」` : ""}` }))))))),
+    box,
+  ];
+}
+
+// 実績をカテゴリーごとに見る: 一覧（カード）→ 開くとそのカテゴリーの実績。上のチップで他のカテゴリーへ移れる
+function achBrowser({ groups, current, summary, onOpen, rows }) {
+  const open = groups.find((c) => c.key === current);
+  if (!open) {
+    return [summary,
+      el("div", { class: "cat-grid" }, groups.map((c) =>
+        el("button", { class: "cat-card cut", type: "button", style: `--cat:${c.color}`, onclick: () => onOpen(c.key), "aria-label": `${c.name}の実績を開く` },
+          el("div", { class: "cat-top" }, icon(`cat_${c.key}`, "ico lg"),
+            el("span", { class: "cat-count" }, el("b", { text: c.main }), el("small", { text: c.mainSub }))),
+          el("div", { class: "cat-name", text: c.name }),
+          bar(c.ratio, c.color),
+          el("div", { class: "cat-foot" }, el("span", { text: c.foot }), el("span", { class: "cat-open" }, "開く", el("span", { class: "nav-arrow" }))))))];
+  }
+  const chips = el("div", { class: "cat-chips", role: "tablist", "aria-label": "カテゴリー" }, groups.map((c) =>
+    el("button", { class: `chip cut${c.key === open.key ? " active" : ""}`, type: "button", role: "tab", "aria-selected": c.key === open.key ? "true" : "false",
+      style: `--cat:${c.color}`, onclick: () => onOpen(c.key) }, icon(`cat_${c.key}`), c.name)));
+  return [
+    el("div", { class: "cat-nav" },
+      el("button", { class: "back", type: "button", onclick: () => onOpen(null) }, icon("prev"), "カテゴリー一覧"), chips),
+    el("section", { class: "card cut cat-detail", style: `--cat:${open.color}` },
+      el("div", { class: "card-head compact" }, icon(`cat_${open.key}`, "ico lg"),
+        el("div", { class: "grow" }, el("h2", { text: open.name }), el("p", { text: open.foot })),
+        el("span", { class: "cat-count" }, el("b", { text: open.main }), el("small", { text: open.mainSub }))),
+      bar(open.ratio, open.color),
+      el("div", { class: "list ach-list" }, rows(open))),
+  ];
+}
+
+// ==========================================
+// サーバー設定（Discordサーバーそのものの設定。BOTが代わりに変更する）
+// ==========================================
+async function discordPage() {
+  const d = await api(`/api/guilds/${state.guildId}/discord`);
+  return discordView(d);
+}
+
+// 名前・アイコンを変えたら、ヘッダーのサーバー選択にも反映する
+function syncGuild(g) {
+  const entry = state.me.guilds.find((x) => x.id === g.id);
+  if (entry) Object.assign(entry, { name: g.name, icon: g.icon });
+  if (state.data?.guild.id === g.id) state.data.guild.name = g.name;
+  document.querySelectorAll(`select option[value="${g.id}"]`).forEach((o) => { o.textContent = g.name; });
+}
+
+function discordView(d) {
+  const v = d.values, o = d.options;
+  const locked = !d.bot_can_manage;
+  const url = `/api/guilds/${state.guildId}/discord`;
+  const redraw = (res) => {
+    syncGuild(res.guild);
+    const page = document.getElementById("page");
+    if (page && state.tab === "discord") present(page, discordView(res));
+  };
+  const saveButton = (collect) => {
+    const btn = el("button", { class: "btn primary cut", disabled: locked }, icon("check"), "保存");
+    btn.onclick = () => busy(btn, async () => {
+      const res = await api(url, { method: "PATCH", json: collect() });
+      redraw(res);
+      return res;
+    });
+    return btn;
+  };
+  const chanSelect = (list, selected, noneLabel) => {
+    const select = el("select", { class: "input", disabled: locked }, noneLabel ? el("option", { value: "", text: noneLabel }) : null);
+    const groups = new Map();
+    for (const ch of list) {
+      if (!groups.has(ch.category)) groups.set(ch.category, []);
+      groups.get(ch.category).push(ch);
+    }
+    for (const [category, channels] of groups) {
+      select.append(el("optgroup", { label: category || "カテゴリーなし" },
+        channels.map((ch) => el("option", { value: ch.id, selected: ch.id === selected, text: `${ch.name}` }))));
+    }
+    if (!noneLabel && !selected) select.prepend(el("option", { value: "", selected: true, text: "選んでください" }));
+    return select;
+  };
+  const choices = (name, list, selected, disabledFn = () => false) => {
+    const box = el("div", { class: "choices", role: "radiogroup" }, list.map((c) =>
+      el("label", { class: `choice${disabledFn(c.value) ? " off" : ""}` },
+        el("input", { type: "radio", name, value: c.value, checked: c.value === selected, disabled: locked || disabledFn(c.value) }),
+        el("span", { class: "choice-text" }, el("b", { text: c.label }), c.desc ? el("small", { text: c.desc }) : null))));
+    return { node: box, value: () => box.querySelector("input:checked")?.value };
+  };
+  const toggle = (checked, label) => {
+    const input = el("input", { type: "checkbox", checked, disabled: locked });
+    return { node: el("label", { class: "switch" }, input, label), input };
+  };
+
+  // --- アイコン・バナー ---
+  const imageControl = (kind, current, label, hint) => {
+    const file = el("input", { type: "file", accept: "image/png,image/jpeg,image/gif", class: "hidden" });
+    const change = el("button", { class: "btn ghost cut sm", type: "button", disabled: locked }, icon("image"), current ? "変更" : "画像を選ぶ");
+    const remove = current ? el("button", { class: "btn ghost cut sm", type: "button", disabled: locked }, icon("trash"), "外す") : null;
+    const send = (form, btn) => busy(btn, async () => {
+      form.append("kind", kind);
+      const res = await api(`${url}/image`, { method: "POST", body: form });
+      redraw(res);
+      return res;
+    });
+    change.onclick = () => file.click();
+    file.onchange = () => {
+      if (!file.files[0]) return;
+      const form = new FormData();
+      form.append("file", file.files[0]);
+      send(form, change);
+      file.value = "";
+    };
+    if (remove) remove.onclick = () => {
+      if (!confirm(`${label}を外しますか？`)) return;
+      const form = new FormData();
+      form.append("remove", "1");
+      send(form, remove);
+    };
+    const preview = kind === "icon"
+      ? (current ? el("img", { class: "g-icon cut", src: current, alt: label }) : el("div", { class: "g-icon cut ph", text: (v.name || "?").slice(0, 1) }))
+      : (current ? el("img", { class: "g-banner cut", src: current, alt: label }) : el("div", { class: "g-banner cut ph" }, icon("image", "ico lg")));
+    return el("div", { class: `img-control ${kind}` }, preview,
+      el("div", { class: "grow" }, el("b", { text: label }), el("small", { class: "muted", text: hint }),
+        el("div", { class: "row-btns" }, change, remove)), file);
+  };
+
+  const name = el("input", { class: "input", value: v.name, maxlength: 100, minlength: 2, disabled: locked });
+  const desc = d.community ? el("textarea", { class: "input", maxlength: 120, rows: 3, disabled: locked, placeholder: "サーバー招待やサーバー一覧に出る説明" }, v.description) : null;
+  const profile = card("globe", "プロフィール", "サーバー名・アイコン・バナー。Discordのサーバー一覧や招待に表示されます。",
+    el("div", { class: "img-controls" },
+      imageControl("icon", d.guild.icon, "サーバーアイコン", `PNG・JPEG${d.animated_icon ? "・GIF" : ""}（10MBまで）。512×512以上の正方形がおすすめ`),
+      d.banner_allowed
+        ? imageControl("banner", d.guild.banner, "サーバーバナー", `PNG・JPEG${d.animated_banner ? "・GIF" : ""}（10MBまで）。16:9 がおすすめ`)
+        : el("div", { class: "img-control banner locked" }, el("div", { class: "g-banner cut ph" }, icon("lock", "ico lg")),
+          el("div", { class: "grow" }, el("b", { text: "サーバーバナー" }), el("small", { class: "muted", text: "サーバーブーストのレベル2以上で使えます。" })))),
+    field("サーバー名（2〜100文字）", name),
+    desc ? field("サーバーの説明（120文字まで）", desc) : el("p", { class: "hint", text: "サーバーの説明は、コミュニティを有効にしたサーバーで設定できます。" }),
+    el("div", { class: "actions" }, saveButton(() => (desc ? { name: name.value, description: desc.value } : { name: name.value }))));
+
+  const sysChannel = chanSelect(o.text, v.system_channel, "なし（送らない）");
+  const flagInputs = o.system_flags.map((f) => [f.key, toggle(v.system_flags[f.key], f.label)]);
+  const system = card("megaphone", "システムメッセージ", "参加・ブーストなど、Discordが自動で送るお知らせの送り先と種類。",
+    field("送るチャンネル", sysChannel),
+    el("div", { class: "toggles" }, flagInputs.map(([, t]) => t.node)),
+    el("div", { class: "actions" }, saveButton(() => ({
+      system_channel: sysChannel.value || null,
+      system_flags: Object.fromEntries(flagInputs.map(([k, t]) => [k, t.input.checked])),
+    }))));
+
+  let community = null;
+  if (d.community) {
+    const rules = chanSelect(o.text, v.rules_channel, null);
+    const updates = chanSelect(o.text, v.public_updates_channel, null);
+    community = card("flag", "コミュニティ", "コミュニティサーバーに必要なチャンネル。空にはできません。",
+      field("ルールやガイドラインのチャンネル", rules),
+      field("Discordからのお知らせを受け取るチャンネル", updates, "コミュニティ運営者向けの更新が届きます"),
+      el("div", { class: "actions" }, saveButton(() => ({ rules_channel: rules.value, public_updates_channel: updates.value }))));
+  }
+
+  const afkChannel = chanSelect(o.voice, v.afk_channel, "なし");
+  const afkTimeout = el("select", { class: "input", disabled: locked },
+    o.afk_timeouts.map((t) => el("option", { value: t.value, selected: t.value === v.afk_timeout, text: t.label })));
+  const afk = card("clock", "AFK（放置）", "しばらく話していない人を、自動でAFKチャンネルへ移します。",
+    field("AFKチャンネル", afkChannel),
+    field("AFKになるまでの時間", afkTimeout),
+    el("div", { class: "actions" }, saveButton(() => ({ afk_channel: afkChannel.value || null, afk_timeout: Number(afkTimeout.value) }))));
+
+  const verification = choices("verification", o.verification, v.verification_level, (x) => d.community && x === "none");
+  const filter = choices("content_filter", o.content_filter, v.explicit_content_filter, (x) => d.community && x !== "all_members");
+  const notifications = choices("notifications", o.notifications, v.default_notifications);
+  const progress = toggle(v.premium_progress_bar, "ブーストの進捗バーをチャンネル一覧に表示する");
+  const safety = card("shield", "安全・通知", "参加したばかりのアカウントの発言制限、画像・動画の自動チェック、新しく参加した人の通知の初期設定。",
+    el("div", { class: "choice-cols" },
+      el("div", { class: "field" }, el("span", { text: "認証レベル" }), verification.node),
+      el("div", { class: "field" }, el("span", { text: "不適切なメディアのフィルター" }), filter.node),
+      el("div", { class: "field" }, el("span", { text: "通知のデフォルト" }), notifications.node,
+        el("div", { class: "toggles boost" }, progress.node))),
+    d.community ? el("p", { class: "hint", text: "コミュニティサーバーでは、認証レベル「なし」と、すべてのメンバー以外のフィルターは選べません。" }) : null,
+    el("div", { class: "actions" }, saveButton(() => ({
+      verification_level: verification.value(), explicit_content_filter: filter.value(),
+      default_notifications: notifications.value(), premium_progress_bar: progress.input.checked,
+    }))));
+
+  const warn = locked ? el("section", { class: "card cut warn-card", role: "alert" },
+    el("div", { class: "card-head" }, icon("alert", "ico lg"),
+      el("div", {}, el("h2", { text: "BOTに「サーバー管理」の権限がありません" }),
+        el("p", { text: "Discordの「サーバー設定 → ロール」で、BOTのロールに「サーバー管理」を付けると、ここから変更できるようになります。今は表示だけです。" })))) : null;
+
+  return [
+    ...pageHead("DISCORD // サーバー設定", "サーバー設定", el("div", { class: "muted", text: "Discordサーバーそのものの設定をBOTが変更します" })),
+    warn,
+    el("div", { class: "grid discord-grid" }, profile, system, community, afk, safety),
+    el("p", { class: "muted small foot-note", text: "変更はDiscordの監査ログ（「Webダッシュボードから変更」）と、このダッシュボードの操作ログに残ります。" }),
   ];
 }
 
