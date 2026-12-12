@@ -79,7 +79,7 @@ class ThreadCog(commands.Cog):
     @app_commands.command(name="thread_list", description="自動スレッド設定されているチャンネル一覧を表示します")  
     async def thread_list(self, interaction: discord.Interaction):  
         if not self.configs:  
-            return await interaction.response.send_message("現在、自動スレッド設定されているチャンネルはありません。")  
+            return await interaction.response.send_message("現在、自動スレッド設定されているチャンネルはありません。", ephemeral=True)  
   
         lines = []  
         for cid, tname in self.configs.items():  

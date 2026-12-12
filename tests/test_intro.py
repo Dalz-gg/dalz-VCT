@@ -21,9 +21,9 @@ def test_save_and_update_intro(tmp_path):
 
     async def run():
         assert await EconomyDB.get_intro("g", "u") is None
-        await EconomyDB.save_intro("g", "u", nickname="だいち", about="よろしく", unknown="無視される")
+        await EconomyDB.save_intro("g", "u", nickname="ゆう", about="よろしく", unknown="無視される")
         intro = await EconomyDB.get_intro("g", "u")
-        assert (intro["nickname"], intro["about"], intro["post_message_id"]) == ("だいち", "よろしく", None)
+        assert (intro["nickname"], intro["about"], intro["post_message_id"]) == ("ゆう", "よろしく", None)
         await EconomyDB.save_intro("g", "u", nickname="", games="VALORANT")
         intro = await EconomyDB.get_intro("g", "u")
         assert intro["nickname"] is None and intro["games"] == "VALORANT" and intro["about"] == "よろしく"

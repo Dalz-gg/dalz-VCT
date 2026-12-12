@@ -15,7 +15,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
-from economy import config, predictions as P, settings
+from economy import config, predictions as P, reply, settings
 from economy.db import EconomyDB
 from economy.emojis import e, pe
 from vctfan import client
@@ -485,31 +485,35 @@ class PredictCog(commands.Cog):
     async def cmd_me(self, interaction: discord.Interaction, member: discord.Member = None):
         target = member or interaction.user
         s = await P.user_stats(interaction.guild_id, target.id)
-        embed = discord.Embed(title=f"{e('chart')}{target.display_name} の予想成績", color=RED)
-        embed.set_thumbnail(url=target.display_avatar.url)
-        acc = f"{P.accuracy(s) * 100:.1f}%" if s["total"] else "---"
-        embed.add_field(name="予想数", value=f"{s['total']:,} 回", inline=True)
-        embed.add_field(name="的中", value=f"{s['correct']:,} 回", inline=True)
-        embed.add_field(name="的中率", value=acc, inline=True)
-        embed.add_field(name="連続的中", value=f"今 {s['current_streak']} 回 / 最長 {s['best_streak']} 回", inline=True)
-        sign = "+" if s["profit"] > 0 else ""
-        embed.add_field(name="FP収支", value=f"{sign}{s['profit']:,} {PT}", inline=True)
-        if s["total"] >= P.MIN_PICKS_FOR_ACCURACY:
-            ranked = [uid for uid, _ in P.rank(await P.prediction_stats(interaction.guild_id), "accuracy")
-                      if interaction.guild.get_member(int(uid))]
-            if str(target.id) in ranked:
-                embed.add_field(name="的中率の順位", value=f"{ranked.index(str(target.id)) + 1} 位", inline=True)
+        # フィールドに分けると窮屈になるので、本文1つに見出し・大きな数字・小さな補足でまとめる
+        lines = [f"## {e('chart')}{target.display_name} の予想成績"]
+        if s["total"]:
+            note = [f"{s['total']:,} 回中 {s['correct']:,} 回的中"]
+            if s["total"] >= P.MIN_PICKS_FOR_ACCURACY:
+                ranked = [uid for uid, _ in P.rank(await P.prediction_stats(interaction.guild_id), "accuracy")
+                          if interaction.guild.get_member(int(uid))]
+                if str(target.id) in ranked:
+                    note.append(f"的中率ランキング **{ranked.index(str(target.id)) + 1} 位**")
+            lines += [f"# {P.accuracy(s) * 100:.1f}%", f"-# 的中率 ・ {' ・ '.join(note)}", ""]
+            sign = "+" if s["profit"] > 0 else ""
+            lines += [
+                f"{e('flame')}連続的中　**{s['current_streak']}** 回（最長 **{s['best_streak']}** 回）",
+                f"{e('points')}FP収支　**{sign}{s['profit']:,}** FP",
+            ]
+        else:
+            lines += ["# ---", "-# まだ予想していません。`/predict list` から受付中の予想に参加できます。"]
 
         active = await P.user_active_picks(interaction.guild_id, target.id)
         if active:
-            lines = []
+            lines += ["", "### 結果待ちの予想"]
             for pred in active[:10]:
                 link = jump_url(pred)
                 title = f"[{pred['title']}]({link})" if link else pred["title"]
                 bet = f"（{PT} {pred['bet']:,}）" if pred["bet"] else ""
                 lines.append(f"{e('dot_blue')}{title} → **{option_name(pred, pred['choice'])}**{bet}")
-            embed.add_field(name="結果待ちの予想", value="\n".join(lines)[:1024], inline=False)
-        embed.set_footer(text=f"的中率ランキングは {P.MIN_PICKS_FOR_ACCURACY} 回以上予想した人が対象です")
+        lines += ["", f"-# 的中率ランキングは {P.MIN_PICKS_FOR_ACCURACY} 回以上予想した人が対象です"]
+        embed = discord.Embed(description="\n".join(lines)[:4096], color=RED)
+        embed.set_thumbnail(url=target.display_avatar.url)
         await interaction.response.send_message(embed=embed)
 
     @predict.command(name="ranking", description="予想のランキング（的中率・的中数・連続的中・FP収支）を表示します")
@@ -518,12 +522,12 @@ class PredictCog(commands.Cog):
     async def cmd_ranking(self, interaction: discord.Interaction, view: app_commands.Choice[str] = None):
         key = view.value if view else "accuracy"
         label = P.RANKING_VIEWS[key][0]
-        await interaction.response.defer()
         rows = [(uid, s) for uid, s in P.rank(await P.prediction_stats(interaction.guild_id), key)
                 if interaction.guild.get_member(int(uid))][:10]
         if not rows:
             note = f"（{P.MIN_PICKS_FOR_ACCURACY} 回以上予想した人が対象）" if key == "accuracy" else ""
-            return await interaction.followup.send(f"{e('chart')}まだランキングに載る人がいません{note}。")
+            return await reply.error(interaction, f"{e('chart')}まだランキングに載る人がいません{note}。")
+        await interaction.response.defer()
         lines = []
         for i, (uid, s) in enumerate(rows, 1):
             if key == "accuracy":
