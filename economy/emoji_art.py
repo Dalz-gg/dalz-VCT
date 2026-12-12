@@ -15,7 +15,7 @@ from economy.achievement_render import draw_icon
 from economy.achievements import CATEGORIES
 from economy.render import SCALE, hex_to_rgb
 
-ICON_VERSION = 4
+ICON_VERSION = 5
 SIZE = 128          # Discordにアップロードする大きさ
 R = 4               # 描くときの倍率（縮小してなめらかにする）
 N = SIZE * R
@@ -423,7 +423,7 @@ def _predict(p):  # 予想（水晶玉）
 def _dot(color):
     """勝敗・チームなどの色の印"""
     def draw(p):
-        p.dot(0, 0, 0.75, fill=(*hex_to_rgb(color), 255))
+        p.dot(0, 0, 0.56, fill=(*hex_to_rgb(color), 255))
     return draw
 
 
