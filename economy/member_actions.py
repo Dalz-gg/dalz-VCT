@@ -17,6 +17,7 @@ LEDGER_LABELS = {
     "daily": "デイリー報酬", "start_bonus": "はじめのFP", "wallet_bonus": "はじめのFP", "wallet_delete": "運営がFPをリセット",
     "admin_set": "運営がFPを編集", "admin_reset": "運営がFPをリセット", "admin": "運営がFPを操作", "adjust": "FPの調整",
     "prediction_bet": "予想にベット", "prediction_payout": "予想の払い戻し", "prediction_refund": "予想の返金",
+    "blackjack_bet": "ブラックジャックにベット", "blackjack_payout": "ブラックジャックの払い戻し",
     "activity": "活動", "message": "チャット", "reaction": "リアクション", "vc": "VC",
 }
 

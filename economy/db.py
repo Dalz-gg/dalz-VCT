@@ -213,7 +213,8 @@ RESET_PARTS = {
 
 
 # 日別の活動（member_daily）の「稼いだFP」に数えない理由（dp_ledger.reason の「:」より前）
-NOT_EARNED_REASONS = ("admin", "admin_set", "admin_reset", "adjust", "prediction_refund", "wallet_delete", "wallet_bonus", "start_bonus")
+NOT_EARNED_REASONS = ("admin", "admin_set", "admin_reset", "adjust", "prediction_refund", "wallet_delete", "wallet_bonus", "start_bonus",
+                      "blackjack_payout")  # ブラックジャックの払い戻しは勝ち越した分だけ economy/blackjack.py で足す
 
 JST = datetime.timezone(datetime.timedelta(hours=9))
 
