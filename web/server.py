@@ -26,7 +26,7 @@ from economy import compose
 from economy import settings as bot_settings
 from economy.achievements import ACHIEVEMENT_MAP, ACHIEVEMENTS, CATEGORIES, CATEGORY_MAP
 from economy.db import EQUIP_COLUMNS, RESET_PARTS, EconomyDB, get_level_progress
-from economy.emoji_art import ICONS, render_icon
+from economy.emoji_art import ICON_VERSION, ICONS, render_icon
 from economy.profile import build_profile_card
 from economy.sticky import PANELS
 
@@ -273,9 +273,14 @@ class Dashboard:
         key = request.match_info["key"]
         if key not in ICONS:
             raise web.HTTPNotFound()
+        # 絵柄を変えたら（ICON_VERSION が変わったら）ブラウザに残っている古い画像を使わせない
+        etag = f'"icon-{ICON_VERSION}"'
+        headers = {"Cache-Control": "no-cache", "ETag": etag}
+        if request.headers.get("If-None-Match") == etag:
+            return web.Response(status=304, headers=headers)
         if key not in self.icon_cache:
             self.icon_cache[key] = await asyncio.to_thread(render_icon, key)
-        return web.Response(body=self.icon_cache[key], content_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
+        return web.Response(body=self.icon_cache[key], content_type="image/png", headers=headers)
 
     async def font(self, request):
         return web.FileResponse(config.DEFAULT_FONT_PATH, headers={"Cache-Control": "public, max-age=86400"})

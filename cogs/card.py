@@ -30,7 +30,7 @@ def format_vc_time(seconds) -> str:
 class WalletView(discord.ui.View):
     def __init__(self):
         super().__init__(timeout=None)
-        self.create_wallet_button.emoji = pe("coin")
+        self.create_wallet_button.emoji = pe("points")
         self.check_balance_button.emoji = pe("list")
 
     @discord.ui.button(label="財布を作成する", style=discord.ButtonStyle.success, custom_id="wallet_create_button")
@@ -62,13 +62,13 @@ class WalletView(discord.ui.View):
         stats = await EconomyDB.get_member(interaction.guild.id, interaction.user.id)
         if not stats["wallet"]:
             return await interaction.response.send_message(f"{e('alert')}まだ財布を作成していません。上のボタンから作成してください。", ephemeral=True)
-        await interaction.response.send_message(f"{e('coin')}現在の残高: **{stats['dp']:,} {P}**", ephemeral=True)
+        await interaction.response.send_message(f"{e('points')}現在の残高: **{stats['dp']:,} {P}**", ephemeral=True)
 
 
 def wallet_panel_embed() -> discord.Embed:
     return discord.Embed(
         description=(
-            f"## {e('coin')}FAN Point の財布\n"
+            f"## {e('points')}FAN Point の財布\n"
             "財布を作るとサーバーでの活動で **FAN Point (FP)** が貯まり、\n"
             "`/shop` でプロフィールカードの **背景・フォント・称号・テーマカラー** を購入できます。\n\n"
             "**FPの貯め方**\n"
@@ -341,7 +341,7 @@ class CardCog(commands.Cog):
         await EconomyDB.log_admin(interaction.guild.id, interaction.user.id, member.id if member else None, "FP",
                                   f"{amount:,} FP を{action}（{'ロール ' + role.name if role else member.display_name}・{len(targets)}人）")
         embed = discord.Embed(
-            title=f"{e('coin')}FP 操作完了",
+            title=f"{e('points')}FP 操作完了",
             description=f"{(member or role).mention} の FPを**{action}**しました。",
             color=discord.Color.green()
         )

@@ -87,9 +87,9 @@ def _status_text(pred: dict, t: dict) -> str:
         text += f"（{round(correct * 100 / count)}%）"
     pool = t[1]["dp"] + t[2]["dp"]
     if pool and (t[1]["dp"] == 0 or t[2]["dp"] == 0):
-        text += f"\n{e('coin')}FPの賭けが片側だけだったので、賭けたFPはそのまま返しました。"
+        text += f"\n{e('points')}FPの賭けが片側だけだったので、賭けたFPはそのまま返しました。"
     elif pool:
-        text += f"\n{e('coin')}{PT} {pool:,} を当たった人で分け合いました。"
+        text += f"\n{e('points')}{PT} {pool:,} を当たった人で分け合いました。"
     return text
 
 
@@ -161,7 +161,7 @@ class PredictButton(discord.ui.DynamicItem[discord.ui.Button], template=r"predic
             button = discord.ui.Button(label=label, emoji=pe("dot_red" if action == "1" else "dot_blue"),
                                        style=discord.ButtonStyle.danger if action == "1" else discord.ButtonStyle.primary)
         elif action == "bet":
-            button = discord.ui.Button(label="FPを賭ける", emoji=pe("coin"), style=discord.ButtonStyle.secondary)
+            button = discord.ui.Button(label="FPを賭ける", emoji=pe("points"), style=discord.ButtonStyle.secondary)
         else:
             button = discord.ui.Button(label="自分の予想", emoji=pe("list"), style=discord.ButtonStyle.secondary)
         button.custom_id = f"predict:{pid}:{action}"
@@ -438,7 +438,7 @@ class PredictCog(commands.Cog):
             return await interaction.response.send_message(msg, ephemeral=True)
         pred = await P.get(pid)
         await interaction.response.send_message(
-            f"{e('coin')}**{option_name(pred, choice)}** に {PT} {amount:,} を賭けました"
+            f"{e('points')}**{option_name(pred, choice)}** に {PT} {amount:,} を賭けました"
             f"（この予想に合計 {PT} {res.bet:,}・残り {PT} {res.balance:,}）。\n-# FPを賭けたあとはチームを変えられません。",
             ephemeral=True)
         self.dirty.add(pid)

@@ -223,7 +223,7 @@ function settingsPage() {
     el("div", { class: "grid" }, introCard(), notifyCard("levelup", "levelup", "レベルアップ通知", "レベルが上がったときのお知らせを送る場所"),
       notifyCard("achievement", "trophy", "実績解除の通知", "実績を解除したときのお知らせを送る場所"),
       panelCard("command_guide", "command", "コマンド一覧パネル", "タップで実行できるコマンド一覧を、チャンネルの一番下に常に表示します。"),
-      panelCard("wallet_panel", "coin", "財布作成パネル", "財布の作成と残高の確認ができるパネルを、チャンネルの一番下に常に表示します。"),
+      panelCard("wallet_panel", "points", "財布作成パネル", "財布の作成と残高の確認ができるパネルを、チャンネルの一番下に常に表示します。"),
       panelsCard()),
     botSettingsCard(),
   ];
@@ -344,7 +344,7 @@ function panelsCard() {
         return res;
       });
     };
-    return el("div", { class: "list-row" }, icon({ intro_panel: "intro", wallet_panel: "coin" }[p.kind] || "command"),
+    return el("div", { class: "list-row" }, icon({ intro_panel: "intro", wallet_panel: "points" }[p.kind] || "command"),
       el("div", { class: "grow" }, el("b", { text: p.label }), el("small", { text: channelName(p.channel_id) })), remove);
   });
   return card("list", "ピン止め中のパネル", "新しいメッセージが来るたびに一番下へ送り直しているパネルです。",
@@ -611,7 +611,7 @@ async function homePage() {
     ...pageHead("OVERVIEW // ホーム", state.data.guild.name),
     el("div", { class: "tiles" },
       tile("users", "メンバー", fmt(s.members), `活動あり ${fmt(s.active)}人`),
-      tile("coin", "財布を作った人", fmt(s.wallets), `流通 ${fmt(s.dp_total)} FP`),
+      tile("points", "財布を作った人", fmt(s.wallets), `流通 ${fmt(s.dp_total)} FP`),
       tile("chat", "メッセージ", fmt(s.messages)),
       tile("speaker", "VCの合計", `${fmt(s.vc_hours)}時間`),
       tile("trophy", "実績の解除", fmt(s.achievements)),
@@ -711,7 +711,7 @@ async function memberPage() {
       el("div", { class: "grow" }, el("div", { class: "tile-label", text: "レベル" }),
         el("div", { class: "tile-value", text: `Lv.${s.level}` }), bar(s.progress),
         el("div", { class: "tile-sub", text: `${fmt(s.xp_in_level)} / ${fmt(s.xp_needed)} XP（累計 ${fmt(s.xp)} XP）` }))),
-    tile("coin", "FP", s.wallet ? fmt(s.dp) : "—", s.wallet ? null : "財布を作っていません"),
+    tile("points", "FP", s.wallet ? fmt(s.dp) : "—", s.wallet ? null : "財布を作っていません"),
     tile("chat", "メッセージ", fmt(s.messages)),
     tile("check", "リアクション", fmt(s.reactions)),
     tile("speaker", "VC", vcText(s.vc_seconds)),
@@ -734,7 +734,7 @@ async function memberPage() {
   for (const [key, ico, label] of tabs) subTabs.append(el("button", { "data-key": key, onclick: () => show(key) }, icon(ico), label));
 
   function timelineView() {
-    const ICON = { dp: "coin", achievement: "trophy", item: "bag", admin: "shield" };
+    const ICON = { dp: "points", achievement: "trophy", item: "bag", admin: "shield" };
     if (!d.timeline.length) return [el("div", { class: "empty", text: "まだ記録がありません。" })];
     return [el("div", { class: "timeline" }, d.timeline.map((t) => el("div", { class: `tl-row ${t.type}` },
       icon(ICON[t.type]),
