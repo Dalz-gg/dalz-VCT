@@ -72,10 +72,10 @@ def test_buttons_run_commands():
         # 種類のボタン → 自分だけに見えるリスト（登録されていないコマンドは出さない）
         i = FakeInteraction("cmdg:sec:0")
         await guide.on_interaction(i)
-        content, kwargs = i.response.sent[0]
-        assert kwargs["ephemeral"] and "/daily" in content and "/profile_bio" in content and "/intro" not in content
-        ids = [b.custom_id for b in kwargs["view"].children]
-        assert ids == ["cmdg:run:profile_bio", "cmdg:run:daily", "cmdg:run:ranking"]
+        _, kwargs = i.response.sent[0]
+        assert kwargs["ephemeral"] and "プロフィール・レベル" in kwargs["embed"].description
+        buttons = [(b.label, b.custom_id) for b in kwargs["view"].children]
+        assert buttons == [("一言を設定", "cmdg:run:profile_bio"), ("デイリー報酬", "cmdg:run:daily"), ("ランキング", "cmdg:run:ranking")]
 
         # 引数のいらないコマンドはそのまま実行（サブコマンドも）
         await guide.on_interaction(FakeInteraction("cmdg:run:daily"))

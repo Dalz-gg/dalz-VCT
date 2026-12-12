@@ -15,41 +15,43 @@ from economy.sticky import sticky_panel
 PREFIX = "cmdg"
 VIEW_TIMEOUT = 60  # 押されたときの処理は on_interaction がするので、View は短くてよい
 
-# (見出し, 見出しの絵文字, [(コマンド名, 絵文字, 説明), ...]) — 上から順に表示
+# (見出し, 見出しの絵文字, [(コマンド名, 絵文字, ボタンの名前), ...]) — 上から順に表示
 SECTIONS = [
     ("プロフィール・レベル", "intro", [
-        ("profile", "intro", "プロフィールカードを表示"),
-        ("profile_bio", "edit", "カードに表示する一言を設定"),
-        ("intro", "chat", "自己紹介を書いてカードを投稿"),
-        ("daily", "calendar", "デイリー報酬を受け取る"),
-        ("ranking", "chart", "様々なランキングを表示"),
+        ("profile", "intro", "プロフィール"),
+        ("profile_bio", "edit", "一言を設定"),
+        ("intro", "chat", "自己紹介"),
+        ("daily", "calendar", "デイリー報酬"),
+        ("ranking", "chart", "ランキング"),
     ]),
     ("実績・ショップ", "trophy", [
-        ("achievement", "trophy", "クエストボードで実績を確認"),
-        ("shop", "cart", "FPで背景・フォント・称号・カラーを購入"),
-        ("customize", "palette", "持っているアイテムでカードを着せ替え"),
+        ("achievement", "trophy", "実績"),
+        ("shop", "cart", "ショップ"),
+        ("customize", "palette", "着せ替え"),
     ]),
     ("試合予想", "predict", [
-        ("predict list", "list", "受付中の試合予想を表示"),
-        ("predict me", "predict", "予想の成績（的中率・連続的中）"),
-        ("predict ranking", "chart", "予想の的中率ランキング"),
+        ("predict list", "list", "受付中の予想"),
+        ("predict me", "predict", "予想の成績"),
+        ("predict ranking", "chart", "予想ランキング"),
     ]),
     ("VALORANT", "crosshair", [
-        ("valo-rank", "shield", "VALORANTのランクを表示"),
-        ("valo-status", "clock", "直近の試合履歴を表示"),
+        ("valo-rank", "shield", "ランク"),
+        ("valo-status", "clock", "試合履歴"),
     ]),
 ]
+COLOR = 0x0B0B0D  # 黒（0x000000 だとDiscordでは「色なし」扱いになるので、ほぼ黒にする）
 
 
 def all_commands() -> list[str]:
     return [name for _, _, cmds in SECTIONS for name, _, _ in cmds]
 
 
-def build_panel_text() -> str:
-    return "\n".join([
+def panel_embed() -> discord.Embed:
+    return discord.Embed(color=COLOR, description="\n".join([
         f"## {e('command')}コマンド一覧",
-        "-# 種類のボタンを押すと、あなただけに見えるコマンドのリストが出ます。そこでコマンドを押すとすぐ実行できます。",
-    ])
+        "種類を選ぶと、あなただけにコマンドのボタンが表示されます。",
+        "-# ボタンを押すとすぐ実行されます",
+    ]))
 
 
 def panel_view() -> discord.ui.View:
@@ -61,7 +63,7 @@ def panel_view() -> discord.ui.View:
 
 @sticky_panel("command_guide", "コマンド一覧")
 async def build_panel(bot, channel):
-    return {"content": build_panel_text(), "view": panel_view(), "allowed_mentions": discord.AllowedMentions.none()}
+    return {"embed": panel_embed(), "view": panel_view()}
 
 
 def find_command(bot: commands.Bot, name: str):
@@ -121,17 +123,15 @@ class CommandGuideCog(commands.Cog):
         if not index.isdigit() or int(index) >= len(SECTIONS):
             return await interaction.response.send_message(f"{e('alert')}このボタンは使えなくなりました。", ephemeral=True)
         title, icon, cmds = SECTIONS[int(index)]
-        lines = [f"### {e(icon)}{title}", "-# ボタンを押すとすぐ実行されます。"]
         view = discord.ui.View(timeout=VIEW_TIMEOUT)
-        for name, cicon, desc in cmds:
-            if not find_command(self.bot, name):
-                continue
-            lines.append(f"{e(cicon)}**/{name}** — {desc}")
-            view.add_item(discord.ui.Button(label=f"/{name}", emoji=pe(cicon), style=discord.ButtonStyle.secondary,
-                                            custom_id=f"{PREFIX}:run:{name.replace(' ', '.')}"))
+        for name, cicon, label in cmds:
+            if find_command(self.bot, name):
+                view.add_item(discord.ui.Button(label=label, emoji=pe(cicon), style=discord.ButtonStyle.secondary,
+                                                custom_id=f"{PREFIX}:run:{name.replace(' ', '.')}"))
         if not view.children:
             return await interaction.response.send_message(f"{e('alert')}使えるコマンドがありません。", ephemeral=True)
-        await interaction.response.send_message("\n".join(lines), view=view, ephemeral=True)
+        embed = discord.Embed(color=COLOR, description=f"### {e(icon)}{title}\n-# ボタンを押すとすぐ実行されます")
+        await interaction.response.send_message(embed=embed, view=view, ephemeral=True)
 
     async def run(self, interaction: discord.Interaction, name: str):
         cmd = find_command(self.bot, name) if name in all_commands() else None
