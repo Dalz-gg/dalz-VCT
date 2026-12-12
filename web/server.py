@@ -43,6 +43,41 @@ PANEL_KINDS = ("command_guide", "wallet_panel")  # 画面から置けるピン�
 MEMBER_SORTS = ("xp", "dp", "messages", "reactions", "vc_seconds", "achievements", "joined")
 PAGE_SIZE = 50
 VIA = "（Web）"
+
+# Discordサーバーそのものの設定（サーバー設定タブ）。選べる値と画面に出す名前
+AFK_TIMEOUTS = {60: "1分", 300: "5分", 900: "15分", 1800: "30分", 3600: "1時間"}
+VERIFICATION_LEVELS = {
+    "none": ("なし", "制限しません"),
+    "low": ("低", "メール認証が済んだアカウントだけ"),
+    "medium": ("中", "Discordに登録して5分以上たったアカウントだけ"),
+    "high": ("高", "サーバーに参加して10分以上たったメンバーだけ"),
+    "highest": ("最高", "電話番号の認証が済んだアカウントだけ"),
+}
+CONTENT_FILTERS = {
+    "disabled": ("スキャンしない", "画像や動画を確認しません"),
+    "no_role": ("ロールのないメンバーだけ", "ロールを持っていないメンバーの投稿を確認します"),
+    "all_members": ("すべてのメンバー", "全員の投稿を確認します"),
+}
+NOTIFICATION_LEVELS = {
+    "all_messages": ("すべてのメッセージ", "メッセージが来るたびに通知"),
+    "only_mentions": ("@メンションのみ", "メンションされたときだけ通知"),
+}
+SYSTEM_FLAGS = {
+    "join_notifications": "メンバーが参加したときにお知らせを送る",
+    "join_notification_replies": "参加のお知らせに「あいさつ」ボタンを付ける",
+    "premium_subscriptions": "サーバーがブーストされたときにお知らせを送る",
+    "guild_reminder_notifications": "サーバー設定のヒントを送る",
+}
+GUILD_FIELDS = {  # 項目 → 操作ログに出す名前
+    "name": "サーバー名", "description": "サーバーの説明", "system_channel": "システムメッセージのチャンネル",
+    "system_flags": "システムメッセージの種類", "rules_channel": "ルールのチャンネル",
+    "public_updates_channel": "コミュニティの更新を受け取るチャンネル", "afk_channel": "AFKチャンネル",
+    "afk_timeout": "AFKになるまでの時間", "verification_level": "認証レベル",
+    "explicit_content_filter": "不適切なメディアのフィルター", "default_notifications": "通知のデフォルト",
+    "premium_progress_bar": "ブーストの進捗バー",
+}
+MISSING_MANAGE_GUILD = ("BOTに「サーバー管理」の権限がありません。Discordの「サーバー設定 → ロール」で、"
+                        "BOTのロールに「サーバー管理」を付けてから、もう一度お試しください。")
 DEFAULT_AVATAR = "https://cdn.discordapp.com/embed/avatars/0.png"
 
 def member_json(member: discord.Member, row: dict = None) -> dict:
@@ -140,6 +175,9 @@ class Dashboard:
             web.delete("/api/guilds/{gid}/members/{uid}/items/{iid}", self.member_remove_item),
             web.get("/api/guilds/{gid}/achievements", self.achievement_stats),
             web.get("/api/guilds/{gid}/logs", self.logs),
+            web.get("/api/guilds/{gid}/discord", self.discord_settings),
+            web.patch("/api/guilds/{gid}/discord", self.set_discord_settings),
+            web.post("/api/guilds/{gid}/discord/image", self.set_discord_image),
         ])
         app.router.add_static("/static/", STATIC_DIR)
         # ファンサイト用のメンバーAPI（認証は SITE_API_SECRET。web/site_api.py）
@@ -765,8 +803,8 @@ class Dashboard:
         people = [member_json(m, rows.get(str(m.id))) for m in guild.members if not m.bot]
         active = [p for p in people if p["xp"] > 0]
         buckets = [("Lv.1〜4", 1, 4), ("Lv.5〜9", 5, 9), ("Lv.10〜19", 10, 19), ("Lv.20〜29", 20, 29), ("Lv.30〜", 30, 10 ** 9)]
-        logs = await EconomyDB.get_admin_log(guild.id, None, limit=8)
         items = await EconomyDB.list_items(guild.id, active_only=True)
+        created = getattr(guild, "created_at", None)
         return ok(
             stats={
                 "members": len(people), "active": len(active),
@@ -774,9 +812,17 @@ class Dashboard:
                 "vc_hours": sum(p["vc_seconds"] for p in people) // 3600,
                 "achievements": sum(p["achievements"] for p in people), "items": len(items),
             },
+            guild={
+                "created_at": created.isoformat() if created else None,
+                "boost_tier": getattr(guild, "premium_tier", 0) or 0,
+                "boosts": getattr(guild, "premium_subscription_count", 0) or 0,
+                "channels": len(getattr(guild, "channels", []) or []),
+                "roles": max(0, len(getattr(guild, "roles", []) or []) - 1),  # @everyone を除く
+            },
             top=sorted(active, key=lambda p: -p["xp"])[:5],
+            rich=sorted([p for p in people if p["dp"] > 0], key=lambda p: -p["dp"])[:5],
+            newest=sorted([p for p in people if p["joined_at"]], key=lambda p: p["joined_at"], reverse=True)[:5],
             levels=[{"label": label, "count": sum(lo <= p["level"] <= hi for p in active)} for label, lo, hi in buckets],
-            logs=[self.log_json(guild, r) for r in logs],
         )
 
     def log_json(self, guild, row) -> dict:
@@ -972,3 +1018,205 @@ class Dashboard:
         guild, _ = self.member_of(request)
         rows = await EconomyDB.get_admin_log(guild.id, None, limit=200)
         return ok(logs=[self.log_json(guild, r) for r in rows])
+
+    # ==========================================
+    # API: Discordサーバーそのものの設定（サーバー名・アイコン・システムメッセージなど）
+    # BOTが guild.edit で書き換えるので、BOTに「サーバー管理」の権限が要る
+    # ==========================================
+    def discord_json(self, guild) -> dict:
+        features = set(getattr(guild, "features", []) or [])
+        flags = guild.system_channel_flags
+        cid = lambda ch: str(ch.id) if ch else None
+        chans = lambda channels: [{"id": str(c.id), "name": c.name, "category": c.category.name if c.category else ""}
+                                  for c in channels]
+        choices = lambda table: [{"value": k, "label": label, "desc": desc} for k, (label, desc) in table.items()]
+        return {
+            "guild": {"id": str(guild.id), "name": guild.name, "icon": guild.icon.url if guild.icon else None,
+                      "banner": guild.banner.url if guild.banner else None},
+            "values": {
+                "name": guild.name, "description": guild.description or "",
+                "system_channel": cid(guild.system_channel),
+                "system_flags": {k: bool(getattr(flags, k)) for k in SYSTEM_FLAGS},
+                "rules_channel": cid(guild.rules_channel), "public_updates_channel": cid(guild.public_updates_channel),
+                "afk_channel": cid(guild.afk_channel), "afk_timeout": guild.afk_timeout,
+                "verification_level": guild.verification_level.name,
+                "explicit_content_filter": guild.explicit_content_filter.name,
+                "default_notifications": guild.default_notifications.name,
+                "premium_progress_bar": bool(guild.premium_progress_bar_enabled),
+            },
+            "community": "COMMUNITY" in features,
+            "banner_allowed": "BANNER" in features,
+            "animated_icon": "ANIMATED_ICON" in features,
+            "animated_banner": "ANIMATED_BANNER" in features,
+            "bot_can_manage": guild.me.guild_permissions.manage_guild,
+            "options": {
+                "text": chans(guild.text_channels), "voice": chans(guild.voice_channels),
+                "afk_timeouts": [{"value": k, "label": v} for k, v in AFK_TIMEOUTS.items()],
+                "verification": choices(VERIFICATION_LEVELS), "content_filter": choices(CONTENT_FILTERS),
+                "notifications": choices(NOTIFICATION_LEVELS),
+                "system_flags": [{"key": k, "label": v} for k, v in SYSTEM_FLAGS.items()],
+            },
+        }
+
+    def _check_bot_manage(self, guild):
+        if not guild.me.guild_permissions.manage_guild:
+            raise _http_error(400, MISSING_MANAGE_GUILD)
+
+    async def _edit_guild(self, guild, member, changes):
+        try:
+            return await guild.edit(reason=f"Webダッシュボードから変更（{member.display_name}）"[:512], **changes)
+        except discord.Forbidden:
+            raise _http_error(400, MISSING_MANAGE_GUILD)
+        except discord.HTTPException as err:
+            raise _http_error(400, f"Discordが変更を受け付けませんでした（{err.text or err.status}）。")
+
+    @staticmethod
+    def _pick_channel(guild, raw, kind):
+        """kind: "text"（テキストチャンネル）か "voice"（ボイスチャンネル）。空なら None"""
+        if raw in (None, ""):
+            return None
+        try:
+            channel_id = int(raw)
+        except (TypeError, ValueError):
+            raise _http_error(400, "チャンネルを選び直してください。")
+        pool = guild.text_channels if kind == "text" else guild.voice_channels
+        channel = next((c for c in pool if c.id == channel_id), None)
+        if not channel:
+            raise _http_error(400, "チャンネルが見つかりません。選び直してください。")
+        return channel
+
+    async def discord_settings(self, request):
+        guild, _ = self.member_of(request)
+        return ok(self.discord_json(guild))
+
+    async def set_discord_settings(self, request):
+        guild, member = self.member_of(request)
+        try:
+            body = await request.json()
+        except (ValueError, UnicodeDecodeError):
+            body = None
+        if not isinstance(body, dict) or not body:
+            raise _http_error(400, "変更する内容がありません。")
+        unknown = set(body) - set(GUILD_FIELDS)
+        if unknown:
+            raise _http_error(400, "変更できない項目が含まれています。")
+        self._check_bot_manage(guild)
+        community = "COMMUNITY" in (getattr(guild, "features", []) or [])
+        changes, applied, notes = {}, {}, []
+
+        def change(key, edit_key, value, shown, front=None):
+            changes[edit_key] = value
+            applied[key] = value if front is None else front
+            notes.append(f"{GUILD_FIELDS[key]}: {shown}")
+
+        if "name" in body:
+            name = str(body["name"] or "").strip()
+            if not 2 <= len(name) <= 100:
+                raise _http_error(400, "サーバー名は2〜100文字で入力してください。")
+            if name != guild.name:
+                change("name", "name", name, name)
+        if "description" in body:
+            if not community:
+                raise _http_error(400, "サーバーの説明はコミュニティサーバーだけで設定できます。")
+            desc = str(body["description"] or "").strip()
+            if len(desc) > 120:
+                raise _http_error(400, "サーバーの説明は120文字までです。")
+            if desc != (guild.description or ""):
+                change("description", "description", desc or None, "変更" if desc else "なし", desc)
+        for key in ("system_channel", "rules_channel", "public_updates_channel", "afk_channel"):
+            if key not in body:
+                continue
+            if key in ("rules_channel", "public_updates_channel"):
+                if not community:
+                    raise _http_error(400, f"{GUILD_FIELDS[key]}はコミュニティサーバーだけで設定できます。")
+                if body[key] in (None, ""):
+                    raise _http_error(400, f"コミュニティサーバーでは{GUILD_FIELDS[key]}を空にできません。")
+            channel = self._pick_channel(guild, body[key], "voice" if key == "afk_channel" else "text")
+            current = getattr(guild, key)
+            if (current.id if current else None) != (channel.id if channel else None):
+                change(key, key, channel, f"#{channel.name}" if channel else "なし", str(channel.id) if channel else None)
+        if "system_flags" in body:
+            given = body["system_flags"]
+            if not isinstance(given, dict) or set(given) - set(SYSTEM_FLAGS):
+                raise _http_error(400, "システムメッセージの種類が正しくありません。")
+            now = {k: bool(getattr(guild.system_channel_flags, k)) for k in SYSTEM_FLAGS}
+            new = {**now, **{k: bool(v) for k, v in given.items()}}
+            if new != now:
+                shown = "、".join(f"{SYSTEM_FLAGS[k]}={'オン' if v else 'オフ'}" for k, v in new.items() if v != now[k])
+                change("system_flags", "system_channel_flags", discord.SystemChannelFlags(**new), shown, new)
+        if "afk_timeout" in body:
+            try:
+                timeout = int(body["afk_timeout"])
+            except (TypeError, ValueError):
+                timeout = None
+            if timeout not in AFK_TIMEOUTS:
+                raise _http_error(400, "AFKになるまでの時間を選び直してください。")
+            if timeout != guild.afk_timeout:
+                change("afk_timeout", "afk_timeout", timeout, AFK_TIMEOUTS[timeout])
+        for key, table, enum in (("verification_level", VERIFICATION_LEVELS, discord.VerificationLevel),
+                                 ("explicit_content_filter", CONTENT_FILTERS, discord.ContentFilter),
+                                 ("default_notifications", NOTIFICATION_LEVELS, discord.NotificationLevel)):
+            if key not in body:
+                continue
+            value = body[key]
+            if value not in table:
+                raise _http_error(400, f"{GUILD_FIELDS[key]}を選び直してください。")
+            if community and key == "verification_level" and value == "none":
+                raise _http_error(400, "コミュニティサーバーでは認証レベルを「なし」にできません。")
+            if community and key == "explicit_content_filter" and value != "all_members":
+                raise _http_error(400, "コミュニティサーバーでは、フィルターは「すべてのメンバー」にする必要があります。")
+            if value != getattr(guild, key).name:
+                change(key, key, enum[value], table[value][0], value)
+        if "premium_progress_bar" in body:
+            value = bool(body["premium_progress_bar"])
+            if value != bool(guild.premium_progress_bar_enabled):
+                change("premium_progress_bar", "premium_progress_bar_enabled", value, "表示" if value else "非表示")
+
+        if not changes:
+            return ok(self.discord_json(guild), message="変更はありませんでした。")
+        await self._edit_guild(guild, member, changes)
+        await self.log(guild, member, "サーバー設定", " / ".join(notes))
+        data = self.discord_json(guild)
+        data["values"].update(applied)  # キャッシュはDiscordからの更新通知で後から変わるので、保存した値を返す
+        if "name" in applied:
+            data["guild"]["name"] = applied["name"]
+        return ok(data, message="Discordのサーバー設定を保存しました。")
+
+    async def set_discord_image(self, request):
+        """サーバーのアイコン・バナーを変える（remove=1 で外す）"""
+        guild, member = self.member_of(request)
+        form = await request.post()
+        kind = form.get("kind")
+        features = set(getattr(guild, "features", []) or [])
+        if kind not in ("icon", "banner"):
+            raise _http_error(400, "変更する画像を選んでください。")
+        label = {"icon": "サーバーアイコン", "banner": "サーバーバナー"}[kind]
+        if kind == "banner" and "BANNER" not in features:
+            raise _http_error(400, "バナーはサーバーブーストのレベル2以上で使えます。")
+        self._check_bot_manage(guild)
+        if form.get("remove") == "1":
+            new = await self._edit_guild(guild, member, {kind: None})
+            await self.log(guild, member, "サーバー設定", f"{label}を削除")
+            message = f"{label}を外しました。"
+        else:
+            upload = form.get("file")
+            if not isinstance(upload, web.FileField):
+                raise _http_error(400, "画像を選んでください。")
+            data = upload.file.read(10 * 1024 * 1024 + 1)
+            if len(data) > 10 * 1024 * 1024:
+                raise _http_error(400, "画像は10MBまでです。")
+            try:
+                fmt = Image.open(BytesIO(data)).format
+            except Exception:
+                fmt = None
+            if fmt not in ("PNG", "JPEG", "GIF"):
+                raise _http_error(400, "PNG・JPEG・GIF の画像を選んでください。")
+            if fmt == "GIF" and ("ANIMATED_ICON" if kind == "icon" else "ANIMATED_BANNER") not in features:
+                raise _http_error(400, f"動く{label}（GIF）は、このサーバーのブーストレベルでは使えません。PNGかJPEGを選んでください。")
+            new = await self._edit_guild(guild, member, {kind: data})
+            await self.log(guild, member, "サーバー設定", f"{label}を変更")
+            message = f"{label}を変更しました。"
+        result = self.discord_json(guild)
+        asset = getattr(new, kind, None) if new is not None else None
+        result["guild"][kind] = asset.url if asset else None
+        return ok(result, message=message)
