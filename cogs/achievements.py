@@ -110,7 +110,7 @@ class QuestBoardView(discord.ui.View):
                 all_items = [e for e in self.entries if e.ach.category == cat.key]
                 title, icon, color = cat.name, cat.icon, cat.color
                 subtitle = f"達成 {sum(e.done for e in all_items)} / {len(all_items)}  ・  {FILTERS[self.filter]}  ・  {page_text}"
-            image = await run(render_list, title, subtitle, icon, color, page_items, bool(stats["wallet"]))
+            image = await run(render_list, title, subtitle, icon, color, page_items)
             content = f"{e('list')}**{self.target.display_name}** のクエスト"
         return content, discord.File(image, filename="quests.png")
 

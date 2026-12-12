@@ -12,6 +12,8 @@ DB_PATH = config.DB_PATH
 
 _initialized_paths = set()
 
+# wallet: 初期FP（config.START_BONUS）を配ったかどうかの印。昔の「財布」の名残でカラム名だけ残している。
+# 0 の人は次にデータに触れたとき（と起動時）に初期FPを受け取る（全リセット後も同じ）
 MEMBER_DEFAULTS = {
     "xp": 0, "dp": 0, "wallet": 0,
     "messages": 0, "reactions": 0, "vc_seconds": 0,
@@ -206,12 +208,12 @@ RESET_PARTS = {
     "profile": ("プロフィール（一言・装備）", {"bio": None, **{col: None for col in EQUIP_COLUMNS.values()}}),
     "intro": ("自己紹介（フォーラムの投稿は残ります）", {}),
     "predict": ("予想の成績（受付中・結果待ちの予想は残ります）", {}),
-    "all": ("すべて（財布の作成状況も含む）", {}),
+    "all": ("すべて（初期FPも配り直し）", {}),
 }
 
 
 # 日別の活動（member_daily）の「稼いだFP」に数えない理由（dp_ledger.reason の「:」より前）
-NOT_EARNED_REASONS = ("admin", "admin_set", "admin_reset", "adjust", "prediction_refund", "wallet_delete")
+NOT_EARNED_REASONS = ("admin", "admin_set", "admin_reset", "adjust", "prediction_refund", "wallet_delete", "wallet_bonus", "start_bonus")
 
 JST = datetime.timezone(datetime.timedelta(hours=9))
 
@@ -270,7 +272,7 @@ class PurchaseResult:
     message: str
     balance: int = 0
     item: dict = field(default_factory=dict)
-    reason: str = ""  # 失敗の理由: not_found / inactive / no_wallet / already_owned / not_enough
+    reason: str = ""  # 失敗の理由: not_found / inactive / already_owned / not_enough
 
 
 def _now() -> datetime.datetime:
@@ -314,13 +316,30 @@ class EconomyDB:
             for column, kind in (("personality", "TEXT"), ("games", "TEXT"), ("post_channel_id", "INTEGER"), ("post_message_id", "INTEGER")):
                 if column not in columns:
                     await db.execute(f"ALTER TABLE intros ADD COLUMN {column} {kind}")
+            # 初期FPをまだ受け取っていない人（財布を作っていなかった人）に配る
+            async with db.execute("SELECT guild_id, user_id FROM members WHERE wallet = 0") as cur:
+                pending = [(r[0], r[1]) for r in await cur.fetchall()]
+            for gid, uid in pending:
+                await EconomyDB._give_start_bonus(db, gid, uid)
             await db.commit()
             _initialized_paths.add(path)
         return db
 
     @staticmethod
     async def _ensure_member(db, gid, uid):
+        """メンバーの行を用意する。初めての人（と全リセットされた人）には初期FPを配る"""
         await db.execute("INSERT OR IGNORE INTO members (guild_id, user_id) VALUES (?, ?)", (gid, uid))
+        async with db.execute("SELECT wallet FROM members WHERE guild_id = ? AND user_id = ?", (gid, uid)) as cur:
+            given = (await cur.fetchone())[0]
+        if not given:
+            await EconomyDB._give_start_bonus(db, gid, uid)
+
+    @staticmethod
+    async def _give_start_bonus(db, gid, uid):
+        # 先に印を付ける（_change_dp → _ensure_member で二重に配らないように）
+        await db.execute("UPDATE members SET wallet = 1 WHERE guild_id = ? AND user_id = ?", (gid, uid))
+        if config.START_BONUS:
+            await EconomyDB._change_dp(db, gid, uid, config.START_BONUS, "start_bonus")
 
     @staticmethod
     async def _fetch_member(db, gid, uid) -> dict:
@@ -356,7 +375,7 @@ class EconomyDB:
 
     @staticmethod
     async def _grant_xp(db, gid, uid, amount, dp_amount=0, reason="activity"):
-        """XP（と財布持ちならFP）を付与。レベルが上がったら LevelUp を返す"""
+        """XP とFPを付与。レベルが上がったら LevelUp を返す"""
         member = await EconomyDB._fetch_member(db, gid, uid)
         old_level = calculate_level_from_xp(member["xp"])
         new_level = calculate_level_from_xp(member["xp"] + amount)
@@ -364,9 +383,7 @@ class EconomyDB:
         if amount > 0:
             await EconomyDB._bump_daily(db, gid, uid, xp=amount)
 
-        if not member["wallet"]:
-            dp_amount = 0
-        reward = level_up_dp_reward(old_level, new_level) if member["wallet"] else 0
+        reward = level_up_dp_reward(old_level, new_level)
         if dp_amount:
             await EconomyDB._change_dp(db, gid, uid, dp_amount, reason)
         if reward:
@@ -401,27 +418,25 @@ class EconomyDB:
             await db.close()
 
     @staticmethod
-    async def count_ranked(gid, column, wallet_only=False) -> int:
+    async def count_ranked(gid, column) -> int:
         """ランキングに載っている人数（その項目が0より大きい人）"""
         if column not in RANKING_COLUMNS:
             raise ValueError(column)
-        where = " AND wallet = 1" if wallet_only else ""
         db = await EconomyDB._connect()
         try:
-            async with db.execute(f"SELECT COUNT(*) FROM members WHERE guild_id = ? AND {column} > 0{where}", (str(gid),)) as cur:
+            async with db.execute(f"SELECT COUNT(*) FROM members WHERE guild_id = ? AND {column} > 0", (str(gid),)) as cur:
                 return (await cur.fetchone())[0]
         finally:
             await db.close()
 
     @staticmethod
-    async def get_top(gid, column, limit=50, wallet_only=False):
+    async def get_top(gid, column, limit=50):
         if column not in RANKING_COLUMNS:
             raise ValueError(column)
-        where = " AND wallet = 1" if wallet_only else ""
         db = await EconomyDB._connect()
         try:
             async with db.execute(
-                f"SELECT user_id, {column} AS value FROM members WHERE guild_id = ?{where} AND {column} > 0 ORDER BY {column} DESC LIMIT ?",
+                f"SELECT user_id, {column} AS value FROM members WHERE guild_id = ? AND {column} > 0 ORDER BY {column} DESC LIMIT ?",
                 (str(gid), limit)
             ) as cur:
                 return [dict(r) for r in await cur.fetchall()]
@@ -539,34 +554,6 @@ class EconomyDB:
         finally:
             await db.close()
 
-    # --- 財布 ---
-    @staticmethod
-    async def create_wallet(gid, uid) -> bool:
-        gid, uid = str(gid), str(uid)
-        db = await EconomyDB._connect()
-        try:
-            member = await EconomyDB._fetch_member(db, gid, uid)
-            if member["wallet"]:
-                return False
-            await db.execute("UPDATE members SET wallet = 1 WHERE guild_id = ? AND user_id = ?", (gid, uid))
-            await EconomyDB._change_dp(db, gid, uid, config.WALLET_START_BONUS, "wallet_bonus")
-            await db.commit()
-            return True
-        finally:
-            await db.close()
-
-    @staticmethod
-    async def delete_wallet(gid, uid):
-        gid, uid = str(gid), str(uid)
-        db = await EconomyDB._connect()
-        try:
-            member = await EconomyDB._fetch_member(db, gid, uid)
-            await EconomyDB._change_dp(db, gid, uid, -member["dp"], "wallet_delete")
-            await db.execute("UPDATE members SET wallet = 0 WHERE guild_id = ? AND user_id = ?", (gid, uid))
-            await db.commit()
-        finally:
-            await db.close()
-
     # --- デイリー ---
     @staticmethod
     async def claim_daily(gid, uid, now: datetime.datetime = None) -> DailyResult:
@@ -588,9 +575,7 @@ class EconomyDB:
                     streak = member["daily_streak"] + 1
 
             xp = random.randint(*config.DAILY_XP_RANGE)
-            dp = 0
-            if member["wallet"]:
-                dp = config.DAILY_DP + config.DAILY_STREAK_BONUS * min(streak - 1, config.DAILY_STREAK_BONUS_CAP)
+            dp = config.DAILY_DP + config.DAILY_STREAK_BONUS * min(streak - 1, config.DAILY_STREAK_BONUS_CAP)
             await db.execute(
                 "UPDATE members SET last_daily_at = ?, daily_streak = ?, daily_total = daily_total + 1, "
                 "best_streak = MAX(best_streak, ?) WHERE guild_id = ? AND user_id = ?",
@@ -889,9 +874,6 @@ class EconomyDB:
                 return PurchaseResult(False, "このアイテムは販売されていません。", reason="inactive" if row else "not_found")
             item = dict(row)
             member = await EconomyDB._fetch_member(db, gid, uid)
-            if not member["wallet"]:
-                await db.rollback()
-                return PurchaseResult(False, "財布を作成していないため購入できません。", item=item, reason="no_wallet")
             async with db.execute("SELECT 1 FROM inventory WHERE guild_id = ? AND user_id = ? AND item_id = ?", (gid, uid, item["id"])) as cur:
                 if await cur.fetchone():
                     await db.rollback()

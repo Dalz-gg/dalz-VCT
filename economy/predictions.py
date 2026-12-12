@@ -174,7 +174,7 @@ class PickResult:
 @dataclass
 class BetResult:
     ok: bool
-    reason: str = ""          # 失敗の理由: not_found / closed / no_pick / changed / min_bet / no_wallet / short
+    reason: str = ""          # 失敗の理由: not_found / closed / no_pick / changed / min_bet / short
     bet: int = 0              # この予想に賭けている合計
     balance: int = 0
 
@@ -400,9 +400,6 @@ async def add_bet(gid, pid, uid, choice: int, amount: int, now: float | None = N
             await db.rollback()
             return BetResult(False, "changed", row["bet"])
         member = await EconomyDB._fetch_member(db, gid, uid)
-        if not member["wallet"]:
-            await db.rollback()
-            return BetResult(False, "no_wallet", row["bet"], member["dp"])
         if member["dp"] < amount:
             await db.rollback()
             return BetResult(False, "short", row["bet"], member["dp"])

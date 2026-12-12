@@ -28,9 +28,9 @@ XP_EMOJI = AppEmoji("levelup", "XP")
 BRAND_NAME = "VCT FAN JP"
 DEFAULT_ACCENT = "#F2F2F2"  # 初期テーマカラーは白（レッド・ゴールドはショップで購入）
 
-# --- 財布 ---
-# 財布作成者に付与するロールは /settings role wallet_role で変えられる
-WALLET_START_BONUS = 1000
+# --- 初期FP ---
+# サーバーで初めて記録されたメンバーに配るFP（財布の作成は不要。既存メンバーで未受け取りの人には起動時に配る）
+START_BONUS = 1000
 
 # --- レベル ---
 XP_BASE = 100  # Lv.N に必要な累計XP = XP_BASE * (N-1)^2
@@ -42,7 +42,7 @@ XP_PER_VC_MINUTE = 1
 MESSAGE_XP_COOLDOWN = 30   # 秒。連投しても30秒に1回だけXP/FPが入る
 REACTION_XP_COOLDOWN = 10  # 秒
 
-# --- FP 獲得量（財布作成者のみ） ---
+# --- FP 獲得量 ---
 DP_PER_MESSAGE = 1              # MESSAGE_XP_COOLDOWN ごとに1回
 DP_PER_VC_MINUTES = (1, 5)      # 5分ごとに1DP
 LEVEL_UP_DP_BASE = 50           # レベルアップ報酬 = BASE + 新レベル * PER_LEVEL

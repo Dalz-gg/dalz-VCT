@@ -59,13 +59,12 @@ def test_unlock_with_rewards_and_title(tmp_path):
 
     async def run():
         member = fake_member()
-        await EconomyDB.create_wallet("g", "u")
         for i in range(100):
             await EconomyDB.record_message("g", "u", 1000.0 + i * 60)
         results = await ach.check_and_unlock(member)
         got = {r.achievement.id for r in results}
-        # chat_1 / chat_100 / wallet と、報酬XPでのレベル到達（lv_5 は届かない）
-        assert {"chat_1", "chat_100", "wallet"} <= got
+        # chat_1 / chat_100 と、報酬XPでのレベル到達（lv_5 は届かない）
+        assert {"chat_1", "chat_100"} <= got and "wallet" not in got
         assert "chat_1000" not in got
         # 2回目は何も解除されない
         assert await ach.check_and_unlock(member) == []
@@ -85,15 +84,17 @@ def test_unlock_with_rewards_and_title(tmp_path):
     asyncio.run(run())
 
 
-def test_no_dp_reward_without_wallet(tmp_path):
+def test_dp_reward_without_wallet(tmp_path):
     setup_env(tmp_path)
 
     async def run():
+        # 財布の作成なしで、実績の報酬FPも受け取れる
         member = fake_member("n")
         await EconomyDB.record_message("g", "n", 1000.0)
         results = await ach.check_and_unlock(member)
-        assert results and all(r.dp == 0 for r in results)
-        assert (await EconomyDB.get_member("g", "n"))["dp"] == 0
+        assert results and all(r.dp == r.achievement.reward_dp for r in results)
+        got = sum(r.dp for r in results)
+        assert got > 0 and (await EconomyDB.get_member("g", "n"))["dp"] >= config.START_BONUS + got
 
     asyncio.run(run())
 

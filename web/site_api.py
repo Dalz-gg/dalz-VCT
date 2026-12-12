@@ -221,7 +221,7 @@ class SiteAPI:
             "member": {
                 "discord_id": str(uid), "name": member.display_name, "avatar": member.display_avatar.url,
                 "level": level, "xp": stats["xp"], "xp_in_level": xp_in, "xp_needed": needed,
-                "wallet": bool(stats["wallet"]), "dp": stats["dp"] if stats["wallet"] else 0,
+                "wallet": True, "dp": stats["dp"],  # wallet は財布の廃止後も互換のため常に true
                 "messages": stats["messages"], "reactions": stats["reactions"], "vc_seconds": stats["vc_seconds"],
                 "daily_streak": daily["streak"], "daily_claimed_today": not daily["claimable"],
                 "daily_next_at": iso_z(daily["next_at"]),
@@ -312,8 +312,6 @@ class SiteAPI:
                             next_at=iso_z(next_at))
         parts = [f"+{result.xp} XP"] + ([f"+{result.dp:,} FP"] if result.dp else [])
         message = f"デイリー報酬を受け取りました！ {' / '.join(parts)}（連続{result.streak}日目）"
-        if not result.dp:
-            message += " 財布を作成するとFPも受け取れます。"
         level_up = {"level": result.level_up.new_level} if result.level_up else None
         if level_up:
             message += f" Lv.{level_up['level']} にアップ！"
@@ -337,7 +335,7 @@ class SiteAPI:
         rows = {r["date"]: r for r in await EconomyDB.get_daily_activity(gid, uid, dates[0])}
         daily = [{"date": d, **{k: (rows[d][k] if d in rows else 0) for k in ("messages", "vc_seconds", "xp", "dp")}} for d in dates]
 
-        # 出来事: 実績の解除・アイテムの入手・レベルアップ（レベルアップ報酬の記録から。財布が無いと記録されない）
+        # 出来事: 実績の解除・アイテムの入手・レベルアップ（レベルアップ報酬の記録から）
         events = [{"at": iso_z(at), "type": "achievement", "label": f"実績「{ACHIEVEMENT_MAP[a].name}」を解除"}
                   for a, at in (await EconomyDB.get_unlocked(gid, uid)).items() if a in ACHIEVEMENT_MAP]
         events += [{"at": iso_z(r["acquired_at"]), "type": "item", "label": f"アイテム「{r['name']}」を入手"}
@@ -363,7 +361,7 @@ class SiteAPI:
         equipped = equipped_json(stats)
         items = await EconomyDB.list_items(guild.id, active_only=True)
         return _json({
-            "wallet": bool(stats["wallet"]), "dp": stats["dp"] if stats["wallet"] else 0,
+            "wallet": True, "dp": stats["dp"],
             "kinds": dict(config.ITEM_KINDS),
             "items": [shop_item_json(i, owned, equipped) for i in items],
         })

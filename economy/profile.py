@@ -47,7 +47,6 @@ async def build_profile_card(member: discord.Member, preview: dict = None):
         total_xp=stats["xp"],
         rank=rank,
         dp=stats["dp"],
-        wallet=bool(stats["wallet"]),
         messages=stats["messages"],
         vc_seconds=stats["vc_seconds"],
         achievements=len(unlocked),

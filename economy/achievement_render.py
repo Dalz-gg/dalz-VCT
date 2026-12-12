@@ -235,8 +235,8 @@ def finish(img, w, h) -> BytesIO:
     return buf
 
 
-def reward_text(ach: Achievement, wallet=True) -> str:
-    dp = f"+{ach.reward_dp:,} FP" if wallet else "FP（財布作成後）"
+def reward_text(ach: Achievement) -> str:
+    dp = f"+{ach.reward_dp:,} FP"
     return f"{dp}   +{ach.reward_xp} XP"
 
 
@@ -309,7 +309,7 @@ def render_board(name, avatar_bytes, accent_hex, categories: list, near: list, d
 ROW_H, ROW_GAP, LIST_TOP = 112, 14, 168
 
 
-def render_list(title, subtitle, icon, color_hex, entries: list, wallet: bool) -> BytesIO:
+def render_list(title, subtitle, icon, color_hex, entries: list) -> BytesIO:
     W = 1200
     H = LIST_TOP + max(1, len(entries)) * (ROW_H + ROW_GAP) + 30
     color = hex_to_rgb(color_hex)
@@ -352,7 +352,7 @@ def render_list(title, subtitle, icon, color_hex, entries: list, wallet: bool) -
         # 報酬・状態
         d = ImageDraw.Draw(img, "RGBA")
         T(d, 830, y + 16, "REWARD", 13, MUTED)
-        T(d, 830, y + 36, reward_text(e.ach, wallet), 19, WHITE if e.done else SUB)
+        T(d, 830, y + 36, reward_text(e.ach), 19, WHITE if e.done else SUB)
         if e.ach.reward_title:
             T(d, 830, y + 64, truncate(f"限定称号「{'？？？' if hidden else e.ach.reward_title}」", BASE, 15 * S, 300 * S), 15, (255, 201, 74))
         status = (datetime.datetime.fromisoformat(e.unlocked_at).astimezone(datetime.timezone(datetime.timedelta(hours=9))).strftime("%Y/%m/%d 達成")

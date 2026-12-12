@@ -14,7 +14,7 @@ BIO_MAX = 60
 
 # FPの増減の理由（dp_ledger.reason の「:」より前）→ 表示名
 LEDGER_LABELS = {
-    "daily": "デイリー報酬", "wallet_bonus": "財布作成ボーナス", "wallet_delete": "財布の削除",
+    "daily": "デイリー報酬", "start_bonus": "はじめのFP", "wallet_bonus": "はじめのFP", "wallet_delete": "運営がFPをリセット",
     "admin_set": "運営がFPを編集", "admin_reset": "運営がFPをリセット", "admin": "運営がFPを操作", "adjust": "FPの調整",
     "prediction_bet": "予想にベット", "prediction_payout": "予想の払い戻し", "prediction_refund": "予想の返金",
     "activity": "活動", "message": "チャット", "reaction": "リアクション", "vc": "VC",

@@ -64,7 +64,7 @@ def test_build_snapshot_matches_site_rules():
     assert a["predictions"] == {"total": 4, "correct": 3, "current_streak": 2, "best_streak": 3, "profit": -20}
 
     assert b["name"] == "test_user" and b["avatar"] is None
-    assert b["dp"] == 0  # 財布が無ければ 0
+    assert b["dp"] == 50  # 財布の有無に関係なく送る
     assert b["daily_streak"] == 0  # 48時間を過ぎて途切れている
     assert b["title"] is None and b["achievements"] == []
     assert b["predictions"] == {"total": 0, "correct": 0, "current_streak": 0, "best_streak": 0, "profit": 0}
@@ -83,14 +83,13 @@ def test_collect_reads_db(tmp_path):
     config.VALORANT_DB_PATH = str(tmp_path / "none.db")
 
     async def run():
-        await EconomyDB.create_wallet("100000", "100001")
         await EconomyDB.record_message("100000", "100001", 1000.0)
-        await EconomyDB.unlock_achievement("100000", "100001", "wallet")
+        await EconomyDB.unlock_achievement("100000", "100001", "chat_1")
         await EconomyDB.record_message("100000", "199999", 1000.0)  # もうサーバーにいない人
         body = await community.collect(fake_guild([fake_member(100001)]))
         assert [m["discord_id"] for m in body["members"]] == ["100001"]
         m = body["members"][0]
-        assert m["messages"] == 1 and m["dp"] > 0 and m["achievements"][0]["id"] == "wallet"
+        assert m["messages"] == 1 and m["dp"] > 0 and m["achievements"][0]["id"] == "chat_1"
 
     asyncio.run(run())
 

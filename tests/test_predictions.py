@@ -41,8 +41,8 @@ async def new_pred(gid="g", closes_at=NOW + 3600, **kw):
     return await P.create(gid, title="Team A vs Team B", option1="Team A", option2="Team B", closes_at=closes_at, **kw)
 
 
-async def wallet(gid, uid, dp=None):
-    await EconomyDB.create_wallet(gid, uid)
+async def fund(gid, uid, dp=None):
+    await EconomyDB.get_member(gid, uid)  # 初期FPを受け取る
     if dp is not None:
         await EconomyDB.set_member_value(gid, uid, "dp", dp)
 
@@ -145,9 +145,7 @@ def test_pick_change_and_bet_lock(tmp_path):
         r = await P.pick("g", pid, "u", 2, now=NOW)  # FPを賭けるまでは選び直せる
         assert r.ok and r.previous == 1
 
-        # 財布がないとFPは賭けられない
-        assert (await P.add_bet("g", pid, "u", 2, 100, now=NOW)).reason == "no_wallet"
-        await wallet("g", "u", 500)
+        await fund("g", "u", 500)
         assert (await P.add_bet("g", pid, "u", 2, P.MIN_BET - 1, now=NOW)).reason == "min_bet"
         assert (await P.add_bet("g", pid, "u", 2, 600, now=NOW)).reason == "short"
         assert (await P.add_bet("g", pid, "u", 1, 100, now=NOW)).reason == "changed"  # 画面で見ていた側と違う
@@ -178,7 +176,7 @@ def test_settle_pays_out_once(tmp_path):
     async def run():
         pid = await new_pred()
         for uid in ("a", "b", "c"):
-            await wallet("g", uid, 1000)
+            await fund("g", uid, 1000)
         await P.pick("g", pid, "a", 1, now=NOW)
         await P.pick("g", pid, "b", 1, now=NOW)
         await P.pick("g", pid, "c", 2, now=NOW)
@@ -212,7 +210,7 @@ def test_settle_concurrently_only_once(tmp_path):
     async def run():
         pid = await new_pred()
         for uid, side in (("a", 1), ("c", 2)):
-            await wallet("g", uid, 1000)
+            await fund("g", uid, 1000)
             await P.pick("g", pid, uid, side, now=NOW)
             await P.add_bet("g", pid, uid, side, 100, now=NOW)
         results = await asyncio.gather(*(P.settle(pid, 1) for _ in range(5)), P.cancel(pid))
@@ -228,7 +226,7 @@ def test_one_sided_bets_are_refunded(tmp_path):
 
     async def run():
         pid = await new_pred()
-        await wallet("g", "a", 1000)
+        await fund("g", "a", 1000)
         await P.pick("g", pid, "a", 2, now=NOW)
         await P.pick("g", pid, "b", 1, now=NOW)  # 当たった人はFPを賭けていない
         await P.add_bet("g", pid, "a", 2, 300, now=NOW)
@@ -248,7 +246,7 @@ def test_cancel_refunds_everyone_once(tmp_path):
     async def run():
         pid = await new_pred()
         for uid, side in (("a", 1), ("b", 2)):
-            await wallet("g", uid, 500)
+            await fund("g", uid, 500)
             await P.pick("g", pid, uid, side, now=NOW)
             await P.add_bet("g", pid, uid, side, 200, now=NOW)
         s = await P.cancel(pid)
@@ -267,8 +265,8 @@ def test_stats_streaks_and_profit(tmp_path):
     use_temp_db(tmp_path)
 
     async def run():
-        await wallet("g", "a", 1000)
-        await wallet("g", "b", 1000)
+        await fund("g", "a", 1000)
+        await fund("g", "b", 1000)
         # a: 的中, 的中, ハズレ, 的中 / b: 的中, ハズレ, ハズレ, ハズレ
         for i, (a_side, b_side, bet) in enumerate(((1, 1, 0), (2, 1, 100), (1, 1, 0), (2, 1, 0))):
             pid = await new_pred(closes_at=NOW + 60 * (i + 1))
@@ -327,7 +325,7 @@ def test_reset_predictions_keeps_active_bets(tmp_path):
     use_temp_db(tmp_path)
 
     async def run():
-        await wallet("g", "a", 1000)
+        await fund("g", "a", 1000)
         done = await new_pred()
         await P.pick("g", done, "a", 1, now=NOW)
         await P.settle(done, 1)

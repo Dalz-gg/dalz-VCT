@@ -15,7 +15,6 @@ def use_temp_db(tmp_path):
 
 
 async def seed(gid, uid):
-    await EconomyDB.create_wallet(gid, uid)
     for i in range(5):
         await EconomyDB.record_message(gid, uid, 1000.0 + i * 60)
     await EconomyDB.record_reaction(gid, uid, 1000.0)
@@ -33,9 +32,8 @@ def test_set_value_and_dp_ledger(tmp_path):
     use_temp_db(tmp_path)
 
     async def run():
-        await EconomyDB.create_wallet("g", "u")
         old = await EconomyDB.set_member_value("g", "u", "dp", 5000, admin_id="a")
-        assert old == config.WALLET_START_BONUS
+        assert old == config.START_BONUS
         assert (await EconomyDB.get_member("g", "u"))["dp"] == 5000
         assert await EconomyDB.count_ledger("g", "u", "admin_set:%") == 1
         await EconomyDB.set_member_value("g", "u", "messages", 1234)
@@ -64,7 +62,8 @@ def test_reset_parts(tmp_path):
 
         await EconomyDB.reset_member("g", "u", "all")
         m = await EconomyDB.get_member("g", "u")
-        assert (m["wallet"], m["xp"], m["daily_total"], m["bio"]) == (0, 0, 0, None)
+        # 全リセット後は新しいメンバーと同じく初期FPを受け取り直す
+        assert (m["dp"], m["xp"], m["daily_total"], m["bio"]) == (config.START_BONUS, 0, 0, None)
         assert await EconomyDB.get_unlocked("g", "u") == {}
 
     asyncio.run(run())

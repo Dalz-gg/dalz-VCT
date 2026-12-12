@@ -39,7 +39,7 @@ SESSION_COOKIE = "dz_session"
 STATE_COOKIE = "dz_state"
 SESSION_SECONDS = 7 * 24 * 3600
 NOTIFY_MODES = ("same", "channel", "off")
-PANEL_KINDS = ("command_guide", "wallet_panel")  # 画面から置けるピン止めパネル（自己紹介は専用の設定から）
+PANEL_KINDS = ("command_guide", "wallet_panel")  # 画面から置けるピン止めパネル（wallet_panel は FPの案内パネル。種類名は互換のため。自己紹介は専用の設定から）
 MEMBER_SORTS = ("xp", "dp", "messages", "reactions", "vc_seconds", "achievements", "joined")
 PAGE_SIZE = 50
 VIA = "（Web）"
@@ -53,7 +53,7 @@ def member_json(member: discord.Member, row: dict = None) -> dict:
     return {
         "id": str(member.id), "name": member.display_name, "username": member.name,
         "avatar": member.display_avatar.url, "joined_at": member.joined_at.isoformat() if member.joined_at else None,
-        "level": level, "xp": xp, "progress": round(progress, 3), "dp": row.get("dp", 0), "wallet": bool(row.get("wallet")),
+        "level": level, "xp": xp, "progress": round(progress, 3), "dp": row.get("dp", 0),
         "messages": row.get("messages", 0), "reactions": row.get("reactions", 0), "vc_seconds": row.get("vc_seconds", 0),
         "achievements": row.get("achievements", 0), "daily_streak": row.get("daily_streak", 0),
     }
@@ -769,8 +769,8 @@ class Dashboard:
         items = await EconomyDB.list_items(guild.id, active_only=True)
         return ok(
             stats={
-                "members": len(people), "active": len(active), "wallets": sum(p["wallet"] for p in people),
-                "dp_total": sum(p["dp"] for p in people if p["wallet"]), "messages": sum(p["messages"] for p in people),
+                "members": len(people), "active": len(active),
+                "dp_total": sum(p["dp"] for p in people), "messages": sum(p["messages"] for p in people),
                 "vc_hours": sum(p["vc_seconds"] for p in people) // 3600,
                 "achievements": sum(p["achievements"] for p in people), "items": len(items),
             },
@@ -815,9 +815,9 @@ class Dashboard:
         people = await self._people(guild, request)
         buf = io.StringIO()
         writer = csv.writer(buf)
-        writer.writerow(["ユーザーID", "表示名", "ユーザー名", "レベル", "XP", "FP", "財布", "メッセージ", "リアクション", "VC(分)", "実績", "参加日"])
+        writer.writerow(["ユーザーID", "表示名", "ユーザー名", "レベル", "XP", "FP", "メッセージ", "リアクション", "VC(分)", "実績", "参加日"])
         for p in people:
-            writer.writerow([p["id"], p["name"], p["username"], p["level"], p["xp"], p["dp"], "あり" if p["wallet"] else "なし",
+            writer.writerow([p["id"], p["name"], p["username"], p["level"], p["xp"], p["dp"],
                              p["messages"], p["reactions"], p["vc_seconds"] // 60, p["achievements"], (p["joined_at"] or "")[:10]])
         name = f"members_{datetime.date.today():%Y%m%d}.csv"
         return web.Response(body=("﻿" + buf.getvalue()).encode("utf-8"), content_type="text/csv",  # Excelで文字化けしないようBOM付き
@@ -868,7 +868,7 @@ class Dashboard:
             member={**member_json(target, row), "created_at": target.created_at.isoformat(),
                     "roles": [{"name": r.name, "color": f"#{r.color.value:06X}" if r.color.value else None} for r in roles]},
             stats={"level": level, "xp": stats["xp"], "xp_in_level": xp_in, "xp_needed": needed, "progress": round(progress, 3),
-                   "dp": stats["dp"], "wallet": bool(stats["wallet"]), "messages": stats["messages"], "reactions": stats["reactions"],
+                   "dp": stats["dp"], "messages": stats["messages"], "reactions": stats["reactions"],
                    "vc_seconds": stats["vc_seconds"], "daily_total": stats["daily_total"], "daily_streak": stats["daily_streak"],
                    "best_streak": stats["best_streak"], "last_daily_at": stats["last_daily_at"], "bio": stats["bio"]},
             equipped={kind: (item["name"] if item else None) for kind, item in equipped.items()},

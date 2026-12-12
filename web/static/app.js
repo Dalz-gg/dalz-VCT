@@ -225,7 +225,7 @@ function settingsPage() {
     el("div", { class: "grid" }, introCard(), notifyCard("levelup", "levelup", "レベルアップ通知", "レベルが上がったときのお知らせを送る場所"),
       notifyCard("achievement", "trophy", "実績解除の通知", "実績を解除したときのお知らせを送る場所"),
       panelCard("command_guide", "command", "コマンド一覧パネル", "種類ごとのボタンを押すと、その人だけに見えるコマンドのリストが出て、押すだけで実行できるパネルです。チャンネルの一番下に常に表示します。"),
-      panelCard("wallet_panel", "points", "財布作成パネル", "財布の作成と残高の確認ができるパネルを、チャンネルの一番下に常に表示します。"),
+      panelCard("wallet_panel", "points", "FPの案内パネル", "FPの貯め方の説明と、残高を確認できるボタンのパネルを、チャンネルの一番下に常に表示します。"),
       panelsCard()),
     botSettingsCard(),
   ];
@@ -613,7 +613,7 @@ async function homePage() {
     ...pageHead("OVERVIEW // ホーム", state.data.guild.name),
     el("div", { class: "tiles" },
       tile("users", "メンバー", fmt(s.members), `活動あり ${fmt(s.active)}人`),
-      tile("points", "財布を作った人", fmt(s.wallets), `流通 ${fmt(s.dp_total)} FP`),
+      tile("points", "FPの流通量", `${fmt(s.dp_total)} FP`, `1人平均 ${fmt(Math.round(s.dp_total / Math.max(1, s.members)))} FP`),
       tile("chat", "メッセージ", fmt(s.messages)),
       tile("speaker", "VCの合計", `${fmt(s.vc_hours)}時間`),
       tile("trophy", "実績の解除", fmt(s.achievements)),
@@ -682,7 +682,7 @@ function memberRow(m, rank) {
     el("span", { class: "rank-cell" }, state.memberSort === "joined" ? el("span", { class: "rank", text: `#${rank}` }) : medal(rank)),
     el("span", { class: "who" }, avatar(m.avatar), el("span", { class: "who-text" }, el("b", { text: m.name }), el("small", { text: `@${m.username}` }))),
     el("span", { class: "lv-cell" }, el("span", { class: "lv", text: `Lv.${m.level}` }), bar(m.progress)),
-    el("span", { class: "num" }, m.wallet ? fmt(m.dp) : el("span", { class: "muted", text: "財布なし" })),
+    el("span", { class: "num", text: fmt(m.dp) }),
     el("span", { class: "num hide-sm", text: fmt(m.messages) }),
     el("span", { class: "num hide-sm", text: vcText(m.vc_seconds) }),
     el("span", { class: "num hide-sm", text: fmt(m.achievements) }));
@@ -704,16 +704,14 @@ async function memberPage() {
       el("div", { class: "eyebrow", text: `MEMBER // ${m.id}` }),
       el("h1", { text: m.name }),
       el("div", { class: "muted", text: `@${m.username} ・ 参加 ${fmtDate(m.joined_at)} ・ アカウント作成 ${fmtDate(m.created_at)}` }),
-      el("div", { class: "roles" }, m.roles.map((r) => el("span", { class: "role" }, el("i", { style: `background:${r.color || "#8C94A2"}` }), r.name)))),
-    el("div", { class: "head-badges" },
-      el("span", { class: `tag${s.wallet ? " ok" : ""}`, text: s.wallet ? "財布あり" : "財布なし" })));
+      el("div", { class: "roles" }, m.roles.map((r) => el("span", { class: "role" }, el("i", { style: `background:${r.color || "#8C94A2"}` }), r.name)))));
 
   const statsBox = el("div", { class: "tiles small" },
     el("div", { class: "tile cut wide" }, icon("levelup"),
       el("div", { class: "grow" }, el("div", { class: "tile-label", text: "レベル" }),
         el("div", { class: "tile-value", text: `Lv.${s.level}` }), bar(s.progress),
         el("div", { class: "tile-sub", text: `${fmt(s.xp_in_level)} / ${fmt(s.xp_needed)} XP（累計 ${fmt(s.xp)} XP）` }))),
-    tile("points", "FP", s.wallet ? fmt(s.dp) : "—", s.wallet ? null : "財布を作っていません"),
+    tile("points", "FP", fmt(s.dp)),
     tile("chat", "メッセージ", fmt(s.messages)),
     tile("check", "リアクション", fmt(s.reactions)),
     tile("speaker", "VC", vcText(s.vc_seconds)),

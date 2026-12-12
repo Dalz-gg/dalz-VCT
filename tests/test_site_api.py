@@ -156,13 +156,12 @@ def test_not_member_and_bad_request(tmp_path):
 # ==========================================
 def test_me(tmp_path):
     async def body(client, bot):
-        await EconomyDB.create_wallet(GID, UID)
         await EconomyDB.record_message(GID, UID, 1000.0)
         await EconomyDB.set_bio(GID, UID, "よろしく")
         status, data = await get(client, "/me")
         assert status == 200
         m = data["member"]
-        assert m["discord_id"] == UID and m["wallet"] is True and m["dp"] >= config.WALLET_START_BONUS
+        assert m["discord_id"] == UID and m["wallet"] is True and m["dp"] >= config.START_BONUS
         assert m["messages"] == 1 and m["level"] == 1 and m["xp_needed"] > 0 and m["bio"] == "よろしく"
         assert m["daily_claimed_today"] is False and m["daily_next_at"] is None
         assert m["equipped"] == {"background": None, "font": None, "title": None, "color": None}
@@ -194,7 +193,7 @@ def test_shop_list(tmp_path):
     async def body(client, bot):
         title, color, hidden = await add_items()
         status, data = await get(client, "/shop")
-        assert status == 200 and data["wallet"] is False and data["dp"] == 0
+        assert status == 200 and data["wallet"] is True and data["dp"] == config.START_BONUS  # 初めてでも初期FPあり
         assert data["kinds"]["title"] == "称号"
         ids = [i["id"] for i in data["items"]]
         assert title in ids and color in ids and hidden not in ids  # 販売中のものだけ
@@ -207,13 +206,9 @@ def test_shop_list(tmp_path):
 def test_buy(tmp_path):
     async def body(client, bot):
         title, color, hidden = await add_items()
-        status, data = await post(client, "/shop/buy", {"item_id": title})
-        assert status == 409 and data["error"] == "no_wallet"
-
-        await EconomyDB.create_wallet(GID, UID)
-        status, data = await post(client, "/shop/buy", {"item_id": title})
+        status, data = await post(client, "/shop/buy", {"item_id": title})  # 財布の作成なしで買える
         assert status == 200 and data["ok"] and data["item"]["owned"] is True
-        assert data["dp"] == config.WALLET_START_BONUS - 300
+        assert data["dp"] == config.START_BONUS - 300
         # Discord で買ったときと同じ記録（FP履歴・実績の判定）
         assert await EconomyDB.count_ledger(GID, UID, f"purchase:{title}") == 1
         assert ("economy_activity", (bot.guild.get_member(int(UID)), None, True)) in bot.events
@@ -278,7 +273,6 @@ def test_bio(tmp_path):
 # ==========================================
 def test_daily(tmp_path):
     async def body(client, bot):
-        await EconomyDB.create_wallet(GID, UID)
         status, data = await post(client, "/me/daily", {})
         assert status == 200 and data["ok"] and data["streak"] == 1
         assert config.DAILY_XP_RANGE[0] <= data["xp"] <= config.DAILY_XP_RANGE[1] and data["dp"] == config.DAILY_DP
@@ -296,7 +290,6 @@ def test_daily(tmp_path):
 def test_history(tmp_path):
     async def body(client, bot):
         title, _, _ = await add_items()
-        await EconomyDB.create_wallet(GID, UID)
         await EconomyDB.record_message(GID, UID, 1000.0)
         await EconomyDB.record_vc_minute(GID, [UID], 5)
         await post(client, "/shop/buy", {"item_id": title})
@@ -308,10 +301,10 @@ def test_history(tmp_path):
         today = data["daily"][-1]
         assert today["messages"] == 1 and today["vc_seconds"] == 60
         assert today["xp"] == config.XP_PER_MESSAGE + config.XP_PER_VC_MINUTE
-        # 財布作成ボーナス + チャット + VC のFP（購入の支出は数えない）
-        assert today["dp"] == config.WALLET_START_BONUS + config.DP_PER_MESSAGE + config.DP_PER_VC_MINUTES[0]
+        # チャット + VC のFP（初期FP・購入の支出は数えない）
+        assert today["dp"] == config.DP_PER_MESSAGE + config.DP_PER_VC_MINUTES[0]
         reasons = [r["reason"] for r in data["ledger"]]
-        assert reasons[0] == "purchase" and "wallet_bonus" in reasons and "message" not in reasons
+        assert reasons[0] == "purchase" and "start_bonus" in reasons and "message" not in reasons
         assert data["ledger"][0]["label"] == "購入「テスト称号」"
         types_ = {e["type"] for e in data["events"]}
         assert {"achievement", "item"} <= types_
