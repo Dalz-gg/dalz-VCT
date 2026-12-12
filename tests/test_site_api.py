@@ -324,3 +324,55 @@ def test_card_png(tmp_path):
         assert status == 400
 
     run(tmp_path, body)
+
+
+# ==========================================
+# 公開プロフィール用（ほかのメンバーのカード・実績の一覧）
+# ==========================================
+def test_catalog(tmp_path):
+    from economy.achievements import ACHIEVEMENTS, CATEGORIES
+
+    async def body(client, bot):
+        status, data = await get(client, "/achievements", uid=None)
+        assert status == 200
+        assert [c["key"] for c in data["categories"]] == [c.key for c in CATEGORIES]
+        assert len(data["achievements"]) == len(ACHIEVEMENTS)
+        by_id = {a["id"]: a for a in data["achievements"]}
+        for a in ACHIEVEMENTS:
+            got = by_id[a.id]
+            assert got["category"] == a.category and got["secret"] == a.secret
+            if a.secret:  # シークレットは名前を伏せる
+                assert got["name"] == "？？？" and got["description"] == a.hint
+            else:
+                assert got["name"] == a.name and got["description"] == a.desc
+        # 秘密が違えば読めない
+        status, data = await get(client, "/achievements", uid=None, secret="wrong-secret-0123456789")
+        assert status == 401
+
+    run(tmp_path, body)
+
+
+def test_member_card_errors(tmp_path):
+    async def body(client, bot):
+        status, data = await get(client, f"/members/{OTHER}/card.png", uid=None)
+        assert status == 404 and data["error"] == "not_member"
+        status, data = await get(client, f"/members/{BOT_UID}/card.png", uid=None)
+        assert status == 404 and data["error"] == "not_member"
+        status, data = await get(client, "/members/abc/card.png", uid=None)
+        assert status == 400 and data["error"] == "bad_request"
+        status, data = await get(client, f"/members/{UID}/card.png", uid=None, guild_id="99999")
+        assert status == 404 and data["error"] == "not_found"
+        status, data = await get(client, f"/members/{UID}/card.png", uid=None, secret="wrong-secret-0123456789")
+        assert status == 401
+
+    run(tmp_path, body)
+
+
+@pytest.mark.skipif(not os.path.exists(config.DEFAULT_FONT_PATH), reason="data/font.ttf が無い環境ではカードを描けない")
+def test_member_card_png(tmp_path):
+    async def body(client, bot):
+        # X-Discord-User なし（サイトはサーバー側で公開設定を確かめてから呼ぶ）
+        status, data = await get(client, f"/members/{UID}/card.png", uid=None)
+        assert status == 200 and data[:8] == b"\x89PNG\r\n\x1a\n"
+
+    run(tmp_path, body)

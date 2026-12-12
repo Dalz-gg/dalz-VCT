@@ -4,6 +4,9 @@
 X-Discord-User ヘッダーに入れ、.env の SITE_API_SECRET を Bearer で送る（秘密を知っているのはサイトだけなので、
 BOTはそのIDを信じる）。ダッシュボードと同じ aiohttp サーバー・同じポートに sub-app として載せる。
 
+公開プロフィール用の /members/{id}/card.png と /achievements（実績の一覧）は X-Discord-User を使わない。
+ほかのメンバーのカードを見せてよいか（サイトの「ランキングに表示する」）はサイト側が確かめてから呼ぶ。
+
 購入・着せ替え・一言・デイリーは economy/member_actions.py を通し、Discord のコマンドと同じ記録になるようにする。
 返事は JSON。エラーは {"error": コード, "message": 日本語の説明}。
 """
@@ -112,6 +115,8 @@ class SiteAPI:
             web.get("/health", self.health),
             web.get("/me", self.me),
             web.get("/me/card.png", self.card),
+            web.get("/members/{uid}/card.png", self.member_card),
+            web.get("/achievements", self.catalog),
             web.get("/me/inventory", self.inventory),
             web.get("/me/history", self.history),
             web.post("/me/equip", self.equip),
@@ -258,6 +263,31 @@ class SiteAPI:
                 preview = {kind: item}
         image = await build_profile_card(member, preview=preview)
         return web.Response(body=image.getvalue(), content_type="image/png", headers={"Cache-Control": "no-store"})
+
+    # ==========================================
+    # 公開プロフィール（サイトが「ランキングに表示する」を確かめてから呼ぶ）
+    # ==========================================
+    async def member_card(self, request):
+        """ほかのメンバーのプロフィールカード（試着なし）。公開してよいかの判断はサイト側が行う"""
+        guild, _ = self._context(request, need_member=False)
+        uid = request.match_info.get("uid", "")
+        if not SNOWFLAKE.match(uid):
+            raise SiteError(400, "bad_request", "メンバーのIDが正しくありません。")
+        member = guild.get_member(int(uid))
+        if not member or member.bot:
+            raise SiteError(404, "not_member", "このサーバーのメンバーではありません。")
+        image = await build_profile_card(member)
+        return web.Response(body=image.getvalue(), content_type="image/png", headers={"Cache-Control": "no-store"})
+
+    async def catalog(self, request):
+        """実績の一覧（カテゴリーと実績。メンバーごとの解除状況は含まない）。シークレットは名前を伏せ、ヒントを出す"""
+        return _json({
+            "categories": [{"key": c.key, "name": c.name, "color": c.color} for c in CATEGORIES],
+            "achievements": [{
+                "id": a.id, "name": "？？？" if a.secret else a.name, "description": a.hint if a.secret else a.desc,
+                "category": a.category, "secret": a.secret,
+            } for a in ACHIEVEMENTS],
+        })
 
     async def inventory(self, request):
         guild, member = self._context(request)
