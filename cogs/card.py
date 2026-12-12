@@ -5,7 +5,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
-from economy import config, reply, settings
+from economy import config, member_actions, reply, settings
 from economy.db import EconomyDB, LevelUp, get_level_progress, calculate_level_from_xp
 from economy.emojis import e, pe
 from economy.profile import build_profile_card
@@ -208,20 +208,21 @@ class CardCog(commands.Cog):
     @app_commands.command(name="profile_bio", description="プロフィールカードに表示する一言を設定します")
     @app_commands.describe(text="一言（60文字まで・空欄で削除）")
     async def profile_bio(self, interaction: discord.Interaction, text: app_commands.Range[str, 0, 60] = None):
-        bio = text.strip() if text and text.strip() else None
-        await EconomyDB.set_bio(interaction.guild_id, interaction.user.id, bio)
+        if not interaction.guild:
+            return await reply.error(interaction, f"{e('cross')}サーバー内でのみ使用できます。")
+        bio = member_actions.normalize_bio(text)
+        await member_actions.set_bio(self.bot, interaction.user, bio, interaction.channel)
         await interaction.response.send_message(f"{e('check')}一言を更新しました。" if bio else f"{e('check')}一言を削除しました。", ephemeral=True)
-        self.bot.dispatch("economy_activity", interaction.user, interaction.channel, True)
 
     # --- デイリー ---
     @app_commands.command(name="daily", description="デイリー報酬（XP・FP）を受け取ります")
     async def daily(self, interaction: discord.Interaction):
         if not interaction.guild:
             return await interaction.response.send_message(f"{e('cross')}サーバー内でのみ使用できます。", ephemeral=True)
-        result = await EconomyDB.claim_daily(interaction.guild.id, interaction.user.id)
+        # 実績の判定・自己紹介カードの更新は member_actions がまとめて行う（ファンサイトから受け取ったときと同じ）
+        result = await member_actions.claim_daily(self.bot, interaction.user, interaction.channel)
         if not result.claimed:
-            hours, rem = divmod(result.wait_seconds, 3600)
-            wait = f"{hours}時間{rem // 60}分" if hours else f"{rem // 60 + 1}分"
+            wait = member_actions.wait_text(result.wait_seconds)
             return await interaction.response.send_message(f"{e('alert')}まだ受け取れません。あと **{wait}** で受け取れます。", ephemeral=True)
 
         stats = await EconomyDB.get_member(interaction.guild.id, interaction.user.id)
@@ -238,7 +239,6 @@ class CardCog(commands.Cog):
         embed = discord.Embed(description="\n".join(lines), color=0xFF4655)
         embed.set_thumbnail(url=interaction.user.display_avatar.url)
         await interaction.response.send_message(embed=embed)
-        self.bot.dispatch("economy_activity", interaction.user, interaction.channel, True)
 
     # --- ランキング ---
     @app_commands.command(name="ranking", description="サーバー内でのランキングを表示します")

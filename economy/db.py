@@ -173,6 +173,17 @@ CREATE TABLE IF NOT EXISTS sticky_panels (
     kind TEXT NOT NULL,       -- パネルの種類（cogs/sticky.py に登録された作り方のキー）
     message_id INTEGER
 );
+-- 日ごとの活動（日本時間の日付）。ファンサイトの「自分のデータ」のグラフ用で、この表ができた日から貯まる
+CREATE TABLE IF NOT EXISTS member_daily (
+    guild_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    date TEXT NOT NULL,       -- YYYY-MM-DD（JST）
+    messages INTEGER NOT NULL DEFAULT 0,
+    vc_seconds INTEGER NOT NULL DEFAULT 0,
+    xp INTEGER NOT NULL DEFAULT 0,  -- その日に増えたXP（運営による没収などのマイナスは数えない）
+    dp INTEGER NOT NULL DEFAULT 0,  -- その日に稼いだFP（購入などの支出・運営の編集・返金は数えない）
+    PRIMARY KEY (guild_id, user_id, date)
+);
 """
 
 # 名前 / 性格を一言で / 好きなゲーム / 遊べる時間・プレイスタイル / ひとこと
@@ -198,6 +209,11 @@ RESET_PARTS = {
     "all": ("すべて（財布の作成状況も含む）", {}),
 }
 
+
+# 日別の活動（member_daily）の「稼いだFP」に数えない理由（dp_ledger.reason の「:」より前）
+NOT_EARNED_REASONS = ("admin", "admin_set", "admin_reset", "adjust", "prediction_refund", "wallet_delete")
+
+JST = datetime.timezone(datetime.timedelta(hours=9))
 
 # 予想の成績のリセットで消す参加記録（精算・中止済みの予想のもの。賭けが動いている予想の記録は残す）
 _FINISHED_PICKS = "prediction_id IN (SELECT id FROM predictions WHERE status IN ('settled', 'cancelled'))"
@@ -254,10 +270,16 @@ class PurchaseResult:
     message: str
     balance: int = 0
     item: dict = field(default_factory=dict)
+    reason: str = ""  # 失敗の理由: not_found / inactive / no_wallet / already_owned / not_enough
 
 
 def _now() -> datetime.datetime:
     return datetime.datetime.now(datetime.timezone.utc)
+
+
+def jst_date(now: datetime.datetime = None) -> str:
+    """日別の活動を数える日付（日本時間の YYYY-MM-DD）"""
+    return (now or _now()).astimezone(JST).date().isoformat()
 
 
 # ==========================================
@@ -307,6 +329,16 @@ class EconomyDB:
             return dict(await cur.fetchone())
 
     @staticmethod
+    async def _bump_daily(db, gid, uid, messages=0, vc_seconds=0, xp=0, dp=0):
+        """今日（JST）の活動に足す。チャット・VC・XP・FPを数えている場所から呼ぶ"""
+        await db.execute(
+            "INSERT INTO member_daily (guild_id, user_id, date, messages, vc_seconds, xp, dp) VALUES (?, ?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT (guild_id, user_id, date) DO UPDATE SET messages = messages + excluded.messages, "
+            "vc_seconds = vc_seconds + excluded.vc_seconds, xp = xp + excluded.xp, dp = dp + excluded.dp",
+            (gid, uid, jst_date(), messages, vc_seconds, xp, dp)
+        )
+
+    @staticmethod
     async def _change_dp(db, gid, uid, amount, reason) -> int:
         """FPを増減してログに残す。残高は0未満にならない。新しい残高を返す"""
         await EconomyDB._ensure_member(db, gid, uid)
@@ -318,6 +350,8 @@ class EconomyDB:
                 "INSERT INTO dp_ledger (guild_id, user_id, amount, balance, reason, created_at) VALUES (?, ?, ?, ?, ?, ?)",
                 (gid, uid, amount, balance, reason, _now().isoformat())
             )
+        if amount > 0 and reason.partition(":")[0] not in NOT_EARNED_REASONS:
+            await EconomyDB._bump_daily(db, gid, uid, dp=amount)
         return balance
 
     @staticmethod
@@ -327,6 +361,8 @@ class EconomyDB:
         old_level = calculate_level_from_xp(member["xp"])
         new_level = calculate_level_from_xp(member["xp"] + amount)
         await db.execute("UPDATE members SET xp = MAX(0, xp + ?) WHERE guild_id = ? AND user_id = ?", (amount, gid, uid))
+        if amount > 0:
+            await EconomyDB._bump_daily(db, gid, uid, xp=amount)
 
         if not member["wallet"]:
             dp_amount = 0
@@ -400,6 +436,7 @@ class EconomyDB:
         try:
             member = await EconomyDB._fetch_member(db, gid, uid)
             await db.execute("UPDATE members SET messages = messages + 1 WHERE guild_id = ? AND user_id = ?", (gid, uid))
+            await EconomyDB._bump_daily(db, gid, uid, messages=1)
             level_up = None
             if now_ts - member["last_xp_message_at"] >= config.MESSAGE_XP_COOLDOWN:
                 await db.execute("UPDATE members SET last_xp_message_at = ? WHERE guild_id = ? AND user_id = ?", (now_ts, gid, uid))
@@ -437,6 +474,7 @@ class EconomyDB:
             for uid in map(str, user_ids):
                 await EconomyDB._ensure_member(db, gid, uid)
                 await db.execute("UPDATE members SET vc_seconds = vc_seconds + 60 WHERE guild_id = ? AND user_id = ?", (gid, uid))
+                await EconomyDB._bump_daily(db, gid, uid, vc_seconds=60)
                 lu = await EconomyDB._grant_xp(db, gid, uid, config.XP_PER_VC_MINUTE, dp_amount if give_dp else 0, "vc")
                 if lu:
                     level_ups.append(lu)
@@ -848,19 +886,19 @@ class EconomyDB:
                 row = await cur.fetchone()
             if not row or not row["active"]:
                 await db.rollback()
-                return PurchaseResult(False, "このアイテムは販売されていません。")
+                return PurchaseResult(False, "このアイテムは販売されていません。", reason="inactive" if row else "not_found")
             item = dict(row)
             member = await EconomyDB._fetch_member(db, gid, uid)
             if not member["wallet"]:
                 await db.rollback()
-                return PurchaseResult(False, "財布を作成していないため購入できません。", item=item)
+                return PurchaseResult(False, "財布を作成していないため購入できません。", item=item, reason="no_wallet")
             async with db.execute("SELECT 1 FROM inventory WHERE guild_id = ? AND user_id = ? AND item_id = ?", (gid, uid, item["id"])) as cur:
                 if await cur.fetchone():
                     await db.rollback()
-                    return PurchaseResult(False, "すでに所持しています。", member["dp"], item)
+                    return PurchaseResult(False, "すでに所持しています。", member["dp"], item, "already_owned")
             if member["dp"] < item["price"]:
                 await db.rollback()
-                return PurchaseResult(False, f"FPが足りません（あと {item['price'] - member['dp']} FP）。", member["dp"], item)
+                return PurchaseResult(False, f"FPが足りません（あと {item['price'] - member['dp']} FP）。", member["dp"], item, "not_enough")
             balance = await EconomyDB._change_dp(db, gid, uid, -item["price"], f"purchase:{item['id']}")
             await db.execute(
                 "INSERT INTO inventory (guild_id, user_id, item_id, acquired_at) VALUES (?, ?, ?, ?)",
@@ -919,6 +957,7 @@ class EconomyDB:
                 if member["dp"]:
                     await EconomyDB._change_dp(db, gid, uid, -member["dp"], f"admin_reset:{admin_id}")
                 await db.execute("DELETE FROM members WHERE guild_id = ? AND user_id = ?", (gid, uid))
+                await db.execute("DELETE FROM member_daily WHERE guild_id = ? AND user_id = ?", (gid, uid))
             if part in ("achievements", "all"):
                 await db.execute("DELETE FROM achievements WHERE guild_id = ? AND user_id = ?", (gid, uid))
             if part in ("items", "all"):
@@ -958,6 +997,7 @@ class EconomyDB:
                 await db.execute(f"DELETE FROM prediction_picks WHERE guild_id = ? AND {_FINISHED_PICKS}", (gid,))
             if part == "all":
                 await db.execute("DELETE FROM members WHERE guild_id = ?", (gid,))
+                await db.execute("DELETE FROM member_daily WHERE guild_id = ?", (gid,))
             elif RESET_PARTS[part][1]:
                 columns = RESET_PARTS[part][1]
                 sets = ", ".join(f"{c} = ?" for c in columns)
@@ -1074,5 +1114,18 @@ class EconomyDB:
             await EconomyDB._ensure_member(db, gid, uid)
             await db.execute(f"UPDATE members SET {column} = ? WHERE guild_id = ? AND user_id = ?", (item_id, gid, uid))
             await db.commit()
+        finally:
+            await db.close()
+
+    @staticmethod
+    async def get_daily_activity(gid, uid, since: str) -> list[dict]:
+        """日別の活動（since 以降の日付・古い順）。since は YYYY-MM-DD（JST）"""
+        db = await EconomyDB._connect()
+        try:
+            async with db.execute(
+                "SELECT date, messages, vc_seconds, xp, dp FROM member_daily WHERE guild_id = ? AND user_id = ? AND date >= ? ORDER BY date",
+                (str(gid), str(uid), since)
+            ) as cur:
+                return [dict(r) for r in await cur.fetchall()]
         finally:
             await db.close()

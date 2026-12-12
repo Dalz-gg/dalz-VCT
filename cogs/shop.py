@@ -2,7 +2,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from economy import config, shop_admin
+from economy import config, member_actions, shop_admin
 from economy.db import EQUIP_COLUMNS, EconomyDB
 from economy.emojis import e, pe
 from economy.profile import build_profile_card
@@ -183,9 +183,7 @@ class ShopView(discord.ui.View):
 
     async def on_buy(self, interaction: discord.Interaction):
         item = self.selected_item()
-        result = await EconomyDB.purchase(interaction.guild_id, interaction.user.id, item["id"])
-        if result.ok:
-            interaction.client.dispatch("economy_activity", interaction.user, interaction.channel, True)
+        result = await member_actions.purchase(interaction.client, interaction.user, item["id"], interaction.channel)
         await self.reload_state()
         note = f"{e('check')}**{item['name']}** を購入しました！「装備する」でカードに反映できます。" if result.ok else f"{e('cross')}{result.message}"
         await self.refresh(interaction, preview=True, note=note)
@@ -194,9 +192,7 @@ class ShopView(discord.ui.View):
         item_id = None if self.selected == "default" else self.selected
         if item_id is not None and item_id not in self.owned:
             return await interaction.response.send_message(f"{e('cross')}このアイテムを所持していません。", ephemeral=True)
-        await EconomyDB.equip(interaction.guild_id, interaction.user.id, self.kind, item_id)
-        interaction.client.dispatch("economy_activity", interaction.user, interaction.channel, True)
-        interaction.client.dispatch("profile_updated", interaction.guild, interaction.user.id)  # 自己紹介カードも着せ替え
+        await member_actions.equip(interaction.client, interaction.user, self.kind, item_id, interaction.channel)
         await self.reload_state()
         await self.refresh(interaction, preview=True, note=f"{e('check')}装備しました！ `/profile` で確認できます。")
 

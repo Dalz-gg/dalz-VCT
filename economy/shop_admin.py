@@ -3,6 +3,9 @@ import asyncio
 import os
 import re
 import uuid
+from io import BytesIO
+
+from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 from economy import config
 from economy.catalog import STARTER_BACKGROUNDS, STARTER_COLORS, STARTER_TITLES
@@ -86,3 +89,21 @@ async def seed_starter_items(gid) -> int:
             await EconomyDB.add_item(gid, "color", name, price, desc, value=value)
             added += 1
     return added
+
+
+def render_thumb(kind: str, path: str) -> bytes:
+    """一覧に出す小さな画像（背景は縮小、フォントは見本の文字）"""
+    if kind == "background":
+        image = ImageOps.fit(Image.open(path).convert("RGB"), (480, 256), Image.LANCZOS)
+    else:
+        image = Image.new("RGB", (480, 256), (20, 23, 29))
+        draw = ImageDraw.Draw(image)
+        for text, size, y, fill in (("Aa あア 字", 64, 70, (245, 246, 248)), ("VCT FAN JP 0123", 30, 170, (140, 148, 162))):
+            try:
+                font = ImageFont.truetype(path, size)
+            except OSError:
+                font = ImageFont.truetype(config.DEFAULT_FONT_PATH, size)
+            draw.text((240, y), text, font=font, fill=fill, anchor="mm")
+    buf = BytesIO()
+    image.save(buf, "PNG", optimize=True)
+    return buf.getvalue()
