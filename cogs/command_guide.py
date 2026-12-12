@@ -21,6 +21,11 @@ SECTIONS = [
         ("shop", "DPで背景・フォント・称号・カラーを購入"),
         ("customize", "持っているアイテムでカードを着せ替え"),
     ]),
+    ("試合予想", [
+        ("predict list", "受付中の試合予想を表示"),
+        ("predict me", "予想の成績（的中率・連続的中）"),
+        ("predict ranking", "予想の的中率ランキング"),
+    ]),
     ("VALORANT", [
         ("valo-rank", "VALORANTのランクを表示"),
         ("valo-status", "直近の試合履歴を表示"),
@@ -35,7 +40,8 @@ def build_guide_text(ids: dict[str, int]) -> str:
     for title, commands_ in SECTIONS:
         lines.append(f"\n**{title}**")
         for name, desc in commands_:
-            mention = f"</{name}:{ids[name]}>" if name in ids else f"`/{name}`"
+            root = name.split()[0]  # サブコマンド（predict me など）は親コマンドのIDで呼べる
+            mention = f"</{name}:{ids[root]}>" if root in ids else f"`/{name}`"
             lines.append(f"-# {e('dot_red')}{mention} {desc}")
     return "\n".join(lines)
 
@@ -64,7 +70,7 @@ class CommandGuideCog(commands.Cog):
     async def command_guide(self, interaction: discord.Interaction, pin: bool = True):
         await interaction.response.defer(ephemeral=True)
         ids = await self.command_ids(refresh=True)
-        missing = [name for _, cmds in SECTIONS for name, _ in cmds if name not in ids]
+        missing = [name for _, cmds in SECTIONS for name, _ in cmds if name.split()[0] not in ids]
 
         sticky = self.bot.get_cog("StickyCog")
         try:
