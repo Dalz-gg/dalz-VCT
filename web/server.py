@@ -18,17 +18,20 @@ from urllib.parse import urlencode, urlparse
 import aiohttp
 import discord
 from aiohttp import web
-from PIL import Image, ImageDraw, ImageFont, ImageOps
+from PIL import Image
 
 from economy import achievements as ach_mod
 from economy import config, member_admin, shop_admin
+from economy.member_actions import ledger_label
 from economy import compose
 from economy import settings as bot_settings
 from economy.achievements import ACHIEVEMENT_MAP, ACHIEVEMENTS, CATEGORIES, CATEGORY_MAP
 from economy.db import EQUIP_COLUMNS, RESET_PARTS, EconomyDB, get_level_progress
 from economy.emoji_art import ICON_VERSION, ICONS, render_icon
 from economy.profile import build_profile_card
+from economy.shop_admin import render_thumb
 from economy.sticky import PANELS
+from web.site_api import SITE_PREFIX, SiteAPI
 
 STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
 DISCORD_API = "https://discord.com/api/v10"
@@ -41,15 +44,6 @@ MEMBER_SORTS = ("xp", "dp", "messages", "reactions", "vc_seconds", "achievements
 PAGE_SIZE = 50
 VIA = "（Web）"
 DEFAULT_AVATAR = "https://cdn.discordapp.com/embed/avatars/0.png"
-
-# FPの増減の理由（dp_ledger.reason の「:」より前）→ 表示名
-LEDGER_LABELS = {
-    "daily": "デイリー報酬", "wallet_bonus": "財布作成ボーナス", "wallet_delete": "財布の削除",
-    "admin_set": "運営がFPを編集", "admin_reset": "運営がFPをリセット", "admin": "運営がFPを操作", "adjust": "FPの調整",
-    "prediction_bet": "予想にベット", "prediction_payout": "予想の払い戻し", "prediction_refund": "予想の返金",
-    "activity": "活動", "message": "チャット", "reaction": "リアクション", "vc": "VC",
-}
-
 
 def member_json(member: discord.Member, row: dict = None) -> dict:
     """一覧に出すメンバー1人分（記録がなければ0）"""
@@ -148,6 +142,9 @@ class Dashboard:
             web.get("/api/guilds/{gid}/logs", self.logs),
         ])
         app.router.add_static("/static/", STATIC_DIR)
+        # ファンサイト用のメンバーAPI（認証は SITE_API_SECRET。web/site_api.py）
+        self.site = SiteAPI(bot)
+        app.add_subapp(SITE_PREFIX, self.site.app)
         self.app = app
 
     # ==========================================
@@ -168,7 +165,8 @@ class Dashboard:
     # ==========================================
     @web.middleware
     async def guard(self, request: web.Request, handler):
-        if request.path.startswith("/api/"):
+        # ファンサイト用API（/api/site/v1/...）はログインではなく秘密の値で確かめる（SiteAPI.guard）
+        if request.path.startswith("/api/") and not request.path.startswith(SITE_PREFIX + "/"):
             request["user"] = self.session_user(request)
             if not request["user"]:
                 raise _http_error(401, "ログインしてください。")
@@ -825,18 +823,6 @@ class Dashboard:
         return web.Response(body=("﻿" + buf.getvalue()).encode("utf-8"), content_type="text/csv",  # Excelで文字化けしないようBOM付き
                             headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
-    def ledger_label(self, reason: str, items: dict) -> str:
-        base, _, arg = reason.partition(":")
-        if base == "level_up":
-            return f"レベルアップ報酬（Lv.{arg}）"
-        if base == "purchase":
-            item = items.get(int(arg)) if arg.isdigit() else None
-            return f"購入「{item['name']}」" if item else "アイテムを購入"
-        if base == "achievement":
-            ach = ACHIEVEMENT_MAP.get(arg)
-            return f"実績「{ach.name}」の報酬" if ach else "実績の報酬"
-        return LEDGER_LABELS.get(base, reason)
-
     async def member_detail(self, request):
         guild, viewer = self.member_of(request)
         target = self.target_of(guild, request)
@@ -866,7 +852,7 @@ class Dashboard:
         # 行動履歴: FPの増減・実績の解除・アイテムの入手・運営の操作を時間順にまとめる
         purchased = {int(r["reason"].split(":")[1]) for r in ledger if r["reason"].startswith("purchase:") and r["reason"].split(":")[1].isdigit()}
         timeline = [{"at": r["created_at"], "type": "dp", "amount": r["amount"], "balance": r["balance"],
-                     "text": self.ledger_label(r["reason"], all_items)} for r in ledger]
+                     "text": ledger_label(r["reason"], all_items)} for r in ledger]
         timeline += [{"at": at, "type": "achievement", "text": f"実績「{ACHIEVEMENT_MAP[a].name}」を解除"}
                      for a, at in unlocked.items() if a in ACHIEVEMENT_MAP]
         timeline += [{"at": i["acquired_at"], "type": "item", "text": f"アイテム「{i['name'] or '削除された商品'}」を入手"}
@@ -986,21 +972,3 @@ class Dashboard:
         guild, _ = self.member_of(request)
         rows = await EconomyDB.get_admin_log(guild.id, None, limit=200)
         return ok(logs=[self.log_json(guild, r) for r in rows])
-
-
-def render_thumb(kind: str, path: str) -> bytes:
-    """一覧に出す小さな画像（背景は縮小、フォントは見本の文字）"""
-    if kind == "background":
-        image = ImageOps.fit(Image.open(path).convert("RGB"), (480, 256), Image.LANCZOS)
-    else:
-        image = Image.new("RGB", (480, 256), (20, 23, 29))
-        draw = ImageDraw.Draw(image)
-        for text, size, y, fill in (("Aa あア 字", 64, 70, (245, 246, 248)), ("VCT FAN JP 0123", 30, 170, (140, 148, 162))):
-            try:
-                font = ImageFont.truetype(path, size)
-            except OSError:
-                font = ImageFont.truetype(config.DEFAULT_FONT_PATH, size)
-            draw.text((240, y), text, font=font, fill=fill, anchor="mm")
-    buf = BytesIO()
-    image.save(buf, "PNG", optimize=True)
-    return buf.getvalue()
