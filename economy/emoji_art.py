@@ -1,7 +1,7 @@
 """BOT専用のカスタム絵文字（アイコン）を描く。
 
-角を丸めた黒い正方形のタイルに、上が明るく下が濃い赤のグラデーションでアイコンを描く。
-色に意味があるもの（勝敗の丸・順位メダル・実績カテゴリー）はタイルを付けず、背景透過でその色を使う。
+背景は付けず（透過）、アイコンごとの色で、上が少し明るく下が濃いグラデーションに塗る。
+実績カテゴリーはカテゴリーの色、順位メダルは金・銀・銅。
 絵柄を変えたら ICON_VERSION を上げると、次の起動時にDiscord側の絵文字も描き直される。
 """
 import math
@@ -14,31 +14,25 @@ from economy.achievement_render import draw_icon
 from economy.achievements import CATEGORIES
 from economy.render import SCALE, hex_to_rgb
 
-ICON_VERSION = 3
+ICON_VERSION = 4
 SIZE = 128          # Discordにアップロードする大きさ
 R = 4               # 描くときの倍率（縮小してなめらかにする）
 N = SIZE * R
 
-TILE_TOP = (26, 26, 30)       # 黒いタイル（上がほんの少し明るい）
-TILE_BOTTOM = (8, 8, 10)
-TILE_EDGE = (255, 255, 255, 22)  # ダークモードでもタイルの形が分かるよう、ふちを薄く明るくする
-ROUND = 0.22                 # 角の丸み（タイルの一辺に対する割合）
 WHITE = (245, 246, 248, 255)
-HOLE = (0, 0, 0, 0)          # くり抜き（下のタイルが見える）
+HOLE = (0, 0, 0, 0)          # くり抜き（透明になる）
+
+# アイコンの色
 RED = "#FF4655"              # VALORANTレッド
-
-
-def _tile() -> Image.Image:
-    img = Image.new("RGBA", (N, N), (0, 0, 0, 0))
-    grad = Image.linear_gradient("L").resize((N, N))
-    fill = Image.composite(Image.new("RGBA", (N, N), (*TILE_BOTTOM, 255)), Image.new("RGBA", (N, N), (*TILE_TOP, 255)), grad)
-    m = 2 * R
-    box, rad = (m, m, N - 1 - m, N - 1 - m), int(N * ROUND)
-    mask = Image.new("L", (N, N), 0)
-    ImageDraw.Draw(mask).rounded_rectangle(box, radius=rad, fill=255)
-    img.paste(fill, (0, 0), mask)
-    ImageDraw.Draw(img).rounded_rectangle(box, radius=rad, outline=TILE_EDGE, width=R)
-    return img
+BLUE = "#4DA3FF"
+CYAN = "#5DE2FF"
+TEAL = "#2FD4B5"
+GREEN = "#2ECC71"
+YELLOW = "#FFC94A"
+ORANGE = "#FF9F43"
+PINK = "#FF7AB6"
+PURPLE = "#C77DFF"
+GRAY = "#9AA3B2"
 
 
 def _mix(rgb, to, t):
@@ -67,7 +61,7 @@ def _paint(glyph: Image.Image, color: str) -> Image.Image:
 class Pen:
     """中心(0,0)・半径1の座標で太線を描く（端は丸くする）。HOLE で描くとくり抜きになる"""
 
-    def __init__(self, img, scale=0.29, width=0.13):
+    def __init__(self, img, scale=0.38, width=0.12):
         self.d = ImageDraw.Draw(img)  # 透明なレイヤーにそのまま書き込む（HOLE が透明になる）
         self.r = N * scale
         self.w = max(1, int(self.r * width * 2))
@@ -473,84 +467,79 @@ def _badge(key):
 
 # キー → (描き方, 色)
 ICONS = {
-    "intro": (_intro, RED),
-    "edit": (_edit, RED),
-    "refresh": (_refresh, RED),
-    "reset": (_reset, RED),
-    "back": (_back, RED),
-    "check": (_check, RED),
+    "intro": (_intro, CYAN),
+    "edit": (_edit, ORANGE),
+    "refresh": (_refresh, BLUE),
+    "reset": (_reset, ORANGE),
+    "back": (_back, GRAY),
+    "check": (_check, GREEN),
     "cross": (_cross, RED),
-    "alert": (_alert, RED),
-    "chat": (_chat, RED),
-    "command": (_command, RED),
-    "board": (_board, RED),
-    "list": (_list, RED),
-    "prev": (_prev, RED),
-    "next": (_next, RED),
-    "lock": (_lock, RED),
-    "bell": (_bell, RED),
-    "gift": (_gift, RED),
-    "cart": (_cart, RED),
-    "palette": (_palette, RED),
-    "image": (_image, RED),
-    "font": (_font, RED),
-    "tag": (_tag, RED),
-    "equipped": (_equipped, RED),
-    "bag": (_bag, RED),
-    "folder": (_folder, RED),
-    "trophy": (_badge("ranking"), RED),
-    "coin": (_badge("economy"), RED),
-    "levelup": (_badge("level"), RED),
-    "flame": (_badge("flame"), RED),
+    "alert": (_alert, YELLOW),
+    "chat": (_chat, CYAN),
+    "command": (_command, PURPLE),
+    "board": (_board, BLUE),
+    "list": (_list, GRAY),
+    "prev": (_prev, GRAY),
+    "next": (_next, GRAY),
+    "lock": (_lock, YELLOW),
+    "bell": (_bell, YELLOW),
+    "gift": (_gift, PINK),
+    "cart": (_cart, ORANGE),
+    "palette": (_palette, PINK),
+    "image": (_image, TEAL),
+    "font": (_font, PURPLE),
+    "tag": (_tag, ORANGE),
+    "equipped": (_equipped, GREEN),
+    "bag": (_bag, BLUE),
+    "folder": (_folder, YELLOW),
+    "trophy": (_badge("ranking"), YELLOW),
+    "coin": (_badge("economy"), YELLOW),
+    "levelup": (_badge("level"), PURPLE),
+    "flame": (_badge("flame"), "#FF7A45"),
     **{f"medal{n}": (_medal(n, color), color) for n, color in ((1, "#FFC94A"), (2, "#C9D1DC"), (3, "#D08A4E"))},
     # VALORANT・VC・掲示板
-    "door": (_door, RED),
-    "stream": (_stream, RED),
-    "plus": (_plus, RED),
-    "speaker": (_speaker, RED),
-    "gamepad": (_gamepad, RED),
-    "bolt": (_bolt, RED),
-    "globe": (_globe, RED),
+    "door": (_door, BLUE),
+    "stream": (_stream, PURPLE),
+    "plus": (_plus, GREEN),
+    "speaker": (_speaker, CYAN),
+    "gamepad": (_gamepad, PURPLE),
+    "bolt": (_bolt, YELLOW),
+    "globe": (_globe, BLUE),
     "crosshair": (_crosshair, RED),
-    "link": (_link, RED),
-    "chart": (_chart, RED),
-    "shield": (_shield, RED),
+    "link": (_link, BLUE),
+    "chart": (_chart, GREEN),
+    "shield": (_shield, BLUE),
     "flag": (_flag, RED),
-    "clock": (_clock, RED),
-    "calendar": (_badge("daily"), RED),
-    "map": (_map, RED),
+    "clock": (_clock, CYAN),
+    "calendar": (_badge("daily"), ORANGE),
+    "map": (_map, TEAL),
     "trash": (_trash, RED),
     "megaphone": (_megaphone, RED),
-    "gear": (_gear, RED),
-    "predict": (_predict, RED),
-    "users": (_badge("community"), RED),
-    "eye": (_eye, RED),
-    "eye_off": (lambda p: _eye(p, closed=True), RED),
-    "user_add": (_user_add, RED),
-    "mail": (_mail, RED),
-    "unlock": (_unlock, RED),
-    "dot_red": (_dot("#FF4655"), "#FF4655"),
-    "dot_blue": (_dot("#4DA3FF"), "#4DA3FF"),
-    "dot_green": (_dot("#2ECC71"), "#2ECC71"),
+    "gear": (_gear, GRAY),
+    "predict": (_predict, PURPLE),
+    "users": (_badge("community"), PINK),
+    "eye": (_eye, CYAN),
+    "eye_off": (lambda p: _eye(p, closed=True), GRAY),
+    "user_add": (_user_add, GREEN),
+    "mail": (_mail, BLUE),
+    "unlock": (_unlock, GREEN),
+    "dot_red": (_dot(RED), RED),
+    "dot_blue": (_dot(BLUE), BLUE),
+    "dot_green": (_dot(GREEN), GREEN),
     # 実績カテゴリー（cat_<カテゴリーキー>）。カテゴリーの色で描く
     **{f"cat_{c.key}": (_badge(c.icon), c.color) for c in CATEGORIES},
 }
 
 
-# 色に意味があるものはタイルを付けず（背景透過）、その色で描く。メダルは絵柄に色が付いているのでそのまま
+# メダルは絵柄そのものに色が付いているので塗り直さない
 PAINTED = {"medal1", "medal2", "medal3"}
-TRANSPARENT = PAINTED | {"dot_red", "dot_blue", "dot_green"} | {f"cat_{c.key}" for c in CATEGORIES}
 
 
 def render_icon(key: str) -> bytes:
     draw, color = ICONS[key]
     glyph = Image.new("RGBA", (N, N), (0, 0, 0, 0))
     draw(Pen(glyph))
-    if key in TRANSPARENT:
-        img = glyph if key in PAINTED else _paint(glyph, color)
-    else:
-        img = _tile()
-        img.alpha_composite(_paint(glyph, color))
+    img = glyph if key in PAINTED else _paint(glyph, color)
     out = img.resize((SIZE, SIZE), Image.LANCZOS)
     buf = BytesIO()
     out.save(buf, "PNG", optimize=True)
