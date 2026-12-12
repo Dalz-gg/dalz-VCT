@@ -7,7 +7,7 @@ from economy.db import RESET_PARTS, EconomyDB, calculate_level_from_xp, get_base
 FIELDS = {
     "level": ("レベル", "xp", get_base_xp_for_level),
     "xp": ("XP（累計）", "xp", int),
-    "dp": ("DP", "dp", int),
+    "dp": ("FP", "dp", int),
     "messages": ("メッセージ数", "messages", int),
     "reactions": ("リアクション数", "reactions", int),
     "vc_hours": ("VC時間（時間）", "vc_seconds", lambda v: int(v) * 3600),

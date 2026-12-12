@@ -97,7 +97,7 @@ def test_revoke_remove_and_log(tmp_path):
         assert await EconomyDB.remove_item("g", "u", item) is True
         assert (await EconomyDB.get_member("g", "u"))["title_item_id"] is None
 
-        await EconomyDB.log_admin("g", "admin", "u", "編集", "DP: 0 → 10")
+        await EconomyDB.log_admin("g", "admin", "u", "編集", "FP: 0 → 10")
         await EconomyDB.log_admin("g", "admin", None, "サーバーリセット", "XP")
         assert len(await EconomyDB.get_admin_log("g")) == 2
         rows = await EconomyDB.get_admin_log("g", "u")

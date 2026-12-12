@@ -98,6 +98,8 @@ a { color: inherit; }
 .btn.primary { background: var(--accent); }
 .btn.ghost { background: transparent; box-shadow: inset 0 0 0 1px var(--line-strong); }
 .btn.danger { background: #da373c; }
+/* 赤いボタンの上ではカラーの絵文字が見づらいので、白い形だけにする */
+.btn.primary .ico, .btn.danger .ico { filter: brightness(0) invert(1); }
 .btn.block { width: 100%; height: 48px; font-size: 15px; }
 .btn.loading { pointer-events: none; opacity: .7; }
 .btn.loading::after {

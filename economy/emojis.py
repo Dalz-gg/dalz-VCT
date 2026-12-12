@@ -9,7 +9,8 @@ from economy.emoji_art import ICON_VERSION, ICONS, render_icon
 
 PREFIX = "dz_"
 # 絵を描くのではなく画像ファイルから登録する絵文字（キー → ファイル）。ファイルを変えたら版を上げる
-FILE_EMOJIS = {"points": (os.path.join(config.DATA_DIR, "images", "dzpoint.png"), 1)}
+# 例: {"key": (os.path.join(config.DATA_DIR, "images", "xxx.png"), 1)}
+FILE_EMOJIS: dict[str, tuple[str, int]] = {}
 STATE_PATH = os.path.join(config.DATA_DIR, "app_emojis.json")  # 登録した絵柄のバージョン
 
 _emojis: dict[str, discord.Emoji] = {}

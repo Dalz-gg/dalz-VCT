@@ -1,9 +1,9 @@
 """試合ごとの予想（VCT FAN の試合に連動する予想と、運営が手動で作る2択の予想）。
 
 - 予想は「チームを選ぶだけ」でも参加できる（的中率などの成績はこれで数える）
-- DPも賭けた人どうしでパリミュチュエル方式: 負けた側の賭け金を、勝った側に賭け金の割合で分ける
+- FPも賭けた人どうしでパリミュチュエル方式: 負けた側の賭け金を、勝った側に賭け金の割合で分ける
   （片側にしか賭けがなければ全員に返金）
-- DPの移動と状態の切り替えは1つのトランザクションで行い、二重の精算・返金が起きないようにする
+- FPの移動と状態の切り替えは1つのトランザクションで行い、二重の精算・返金が起きないようにする
 
 ここにはDBの操作と、ネットワークを使わない純粋な関数だけを置く（Discord の表示は cogs/predict.py）。
 """
@@ -18,7 +18,7 @@ import aiosqlite
 from economy.db import EconomyDB, _now
 
 OPEN_WINDOW = 48 * 3600   # 開始までこの秒数を切った試合の予想を自動で作る
-MIN_BET = 10              # DPを賭けるときの最低額
+MIN_BET = 10              # FPを賭けるときの最低額
 MIN_PICKS_FOR_ACCURACY = 5  # 的中率ランキングに載る最低の予想数
 ACTIVE = ("open", "closed")  # まだ精算・中止していない状態
 
@@ -95,7 +95,7 @@ def match_fields(m: dict) -> dict:
 
 
 def compute_payouts(bets: list[tuple[str, int, int]], winner: int) -> tuple[dict[str, int], bool]:
-    """bets: [(user_id, 選んだ側, 賭けたDP)] → ({user_id: 払い戻し額}, 返金かどうか)。
+    """bets: [(user_id, 選んだ側, 賭けたFP)] → ({user_id: 払い戻し額}, 返金かどうか)。
 
     勝った側には「自分の賭け金 + 負けた側の合計 × 自分の賭け金 / 勝った側の合計」を払う。
     端数は余りの大きい人から1ずつ配り、払い戻しの合計が賭け金の合計とちょうど同じになるようにする。
@@ -148,7 +148,7 @@ RANKING_VIEWS = {
     "correct": ("的中数", lambda s: (s["correct"], accuracy(s)), lambda s: s["correct"] > 0),
     "streak": ("連続的中（現在）", lambda s: (s["current_streak"], s["best_streak"]), lambda s: s["current_streak"] > 0),
     "best_streak": ("最長連続的中", lambda s: (s["best_streak"], s["correct"]), lambda s: s["best_streak"] > 0),
-    "profit": ("DP収支", lambda s: (s["profit"], s["correct"]), lambda s: s["profit"] != 0),
+    "profit": ("FP収支", lambda s: (s["profit"], s["correct"]), lambda s: s["profit"] != 0),
 }
 
 
@@ -185,7 +185,7 @@ class Settlement:
     winner: int | None        # 中止なら None
     picks: int = 0            # 予想した人数
     correct: int = 0          # 的中した人数
-    pool: int = 0             # 賭けられたDPの合計
+    pool: int = 0             # 賭けられたFPの合計
     refunded: bool = False    # 賭けを全額返したか（片側のみ・中止）
     payouts: dict[str, int] = field(default_factory=dict)
     user_ids: list[str] = field(default_factory=list)
@@ -321,7 +321,7 @@ async def get_pick(pid, uid) -> dict | None:
 
 
 async def tally(pid) -> dict[int, dict]:
-    """{側: {"count": 人数, "dp": 賭けられたDP}}"""
+    """{側: {"count": 人数, "dp": 賭けられたFP}}"""
     out = {1: {"count": 0, "dp": 0}, 2: {"count": 0, "dp": 0}}
     db = await EconomyDB._connect()
     try:
@@ -346,7 +346,7 @@ def _accepting(pred: dict | None, gid, now: float) -> str:
 
 
 async def pick(gid, pid, uid, choice: int, now: float | None = None) -> PickResult:
-    """チームを選ぶ（DPなし）。DPを賭けたあとは選び直せない"""
+    """チームを選ぶ（FPなし）。FPを賭けたあとは選び直せない"""
     if choice not in (1, 2):
         raise ValueError(choice)
     now = _now().timestamp() if now is None else now
@@ -379,7 +379,7 @@ async def pick(gid, pid, uid, choice: int, now: float | None = None) -> PickResu
 
 
 async def add_bet(gid, pid, uid, choice: int, amount: int, now: float | None = None) -> BetResult:
-    """選んだ側にDPを賭ける（追加で賭けることもできる）。choice は画面で見ていた側で、変わっていたら断る"""
+    """選んだ側にFPを賭ける（追加で賭けることもできる）。choice は画面で見ていた側で、変わっていたら断る"""
     now = _now().timestamp() if now is None else now
     gid, uid, amount = str(gid), str(uid), int(amount)
     if amount < MIN_BET:
@@ -458,7 +458,7 @@ async def settle(pid, winner: int) -> Settlement | None:
 
 
 async def cancel(pid) -> Settlement | None:
-    """予想を中止して賭けたDPを全額返す。すでに精算・中止済みなら None"""
+    """予想を中止して賭けたFPを全額返す。すでに精算・中止済みなら None"""
     db = await EconomyDB._connect()
     try:
         await db.execute("BEGIN IMMEDIATE")

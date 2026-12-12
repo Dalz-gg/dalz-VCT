@@ -3,7 +3,7 @@
 - VCT FAN（非公式ファンサイト）の公開 API で、開始が近づいた試合（両チーム決定・開始時刻決定）の予想を
   /settings の「予想の投稿先」(prediction_channel) に1試合ずつ自動で投稿する。未設定のサーバーでは何もしない
 - 試合開始の時刻（または API で試合が始まった・終わった時点）で締め切り、結果が出たら自動で精算する
-- チームを選ぶだけでも参加でき、DPも賭けた人どうしで分け合う（計算は economy/predictions.py）
+- チームを選ぶだけでも参加でき、FPも賭けた人どうしで分け合う（計算は economy/predictions.py）
 - 運営は /predict create で試合に関係ない2択の予想も作れる（結果は /predict settle で確定）
 """
 import datetime
@@ -74,11 +74,11 @@ def _status_text(pred: dict, t: dict) -> str:
     status = pred["status"]
     if status == "open":
         return ("チームを選ぶだけでも参加できます（的中数・連続的中の記録になります）。\n"
-                f"DPも賭けると、外れた側に賭けられたDPを当たった側で賭け金に応じて分け合います（{P.MIN_BET} DP から）。")
+                f"FPも賭けると、外れた側に賭けられたFPを当たった側で賭け金に応じて分け合います（{P.MIN_BET} FP から）。")
     if status == "closed":
         return f"{e('lock')}受付は締め切りました。結果が出たら自動で精算します。"
     if status == "cancelled":
-        return f"{e('alert')}この予想は中止になりました。賭けたDPは全額返しました。"
+        return f"{e('alert')}この予想は中止になりました。賭けたFPは全額返しました。"
     winner = pred["winner"]
     count = t[1]["count"] + t[2]["count"]
     correct = t[winner]["count"]
@@ -87,9 +87,9 @@ def _status_text(pred: dict, t: dict) -> str:
         text += f"（{round(correct * 100 / count)}%）"
     pool = t[1]["dp"] + t[2]["dp"]
     if pool and (t[1]["dp"] == 0 or t[2]["dp"] == 0):
-        text += f"\n{e('coin')}DPの賭けが片側だけだったので、賭けたDPはそのまま返しました。"
+        text += f"\n{e('points')}FPの賭けが片側だけだったので、賭けたFPはそのまま返しました。"
     elif pool:
-        text += f"\n{e('coin')}{PT} {pool:,} を当たった人で分け合いました。"
+        text += f"\n{e('points')}{PT} {pool:,} を当たった人で分け合いました。"
     return text
 
 
@@ -116,7 +116,7 @@ def prediction_embed(pred: dict, t: dict) -> discord.Embed:
         embed.add_field(name=name, value=value, inline=True)
     count = t[1]["count"] + t[2]["count"]
     pool = t[1]["dp"] + t[2]["dp"]
-    embed.set_footer(text=f"参加 {count}人 ・ 賭け {pool:,} DP ・ 予想ID {pred['id']}")
+    embed.set_footer(text=f"参加 {count}人 ・ 賭け {pool:,} FP ・ 予想ID {pred['id']}")
     return embed
 
 
@@ -138,7 +138,7 @@ def result_text(s: P.Settlement) -> str:
         return text + (f"賭けられた {PT} {s.pool:,} は全額返しました。" if s.pool else "")
     text = f"{e('trophy')}予想「**{pred['title']}**」の結果: **{option_name(pred, s.winner)}** の勝ち！ 的中 {s.correct} / {s.picks}人"
     if s.pool and s.refunded:
-        text += f"\n-# DPの賭けが片側だけだったので、賭けたDPはそのまま返しました。"
+        text += f"\n-# FPの賭けが片側だけだったので、賭けたFPはそのまま返しました。"
     elif s.pool:
         text += f"\n-# {PT} {s.pool:,} を当たった人で分け合いました。"
     return text
@@ -161,7 +161,7 @@ class PredictButton(discord.ui.DynamicItem[discord.ui.Button], template=r"predic
             button = discord.ui.Button(label=label, emoji=pe("dot_red" if action == "1" else "dot_blue"),
                                        style=discord.ButtonStyle.danger if action == "1" else discord.ButtonStyle.primary)
         elif action == "bet":
-            button = discord.ui.Button(label="DPを賭ける", emoji=pe("coin"), style=discord.ButtonStyle.secondary)
+            button = discord.ui.Button(label="FPを賭ける", emoji=pe("points"), style=discord.ButtonStyle.secondary)
         else:
             button = discord.ui.Button(label="自分の予想", emoji=pe("list"), style=discord.ButtonStyle.secondary)
         button.custom_id = f"predict:{pid}:{action}"
@@ -186,11 +186,11 @@ class PredictButton(discord.ui.DynamicItem[discord.ui.Button], template=r"predic
 
 class BetModal(discord.ui.Modal):
     def __init__(self, cog: "PredictCog", pred: dict, choice: int, balance: int, bet: int):
-        super().__init__(title=f"{option_name(pred, choice)} にDPを賭ける"[:45])
+        super().__init__(title=f"{option_name(pred, choice)} にFPを賭ける"[:45])
         self.cog, self.pid, self.choice = cog, pred["id"], choice
-        label = f"賭けるDP（{P.MIN_BET}以上・所持 {balance:,}）"
+        label = f"賭けるFP（{P.MIN_BET}以上・所持 {balance:,}）"
         if bet:
-            label = f"追加で賭けるDP（今 {bet:,}・所持 {balance:,}）"
+            label = f"追加で賭けるFP（今 {bet:,}・所持 {balance:,}）"
         self.amount = discord.ui.TextInput(label=label[:45], placeholder="例: 100", min_length=1, max_length=9)
         self.add_item(self.amount)
 
@@ -206,7 +206,7 @@ def is_manager(user) -> bool:
 
 
 class PredictCog(commands.Cog):
-    predict = app_commands.Group(name="predict", description="試合の予想（的中率・連続的中・DP）", guild_only=True)
+    predict = app_commands.Group(name="predict", description="試合の予想（的中率・連続的中・FP）", guild_only=True)
 
     def __init__(self, bot: commands.Bot):
         self.bot = bot
@@ -388,8 +388,8 @@ class PredictCog(commands.Cog):
                 "not_found": f"{e('cross')}この予想は見つかりません。",
                 "closed": f"{e('lock')}この予想は締め切られています。",
                 "same": f"{e('check')}すでに **{option_name(pred, choice)}** を予想しています。"
-                        f"\n-# DPも賭けるときは「DPを賭ける」から。",
-                "locked": f"{e('lock')}DPを賭けたあとはチームを変えられません"
+                        f"\n-# FPも賭けるときは「FPを賭ける」から。",
+                "locked": f"{e('lock')}FPを賭けたあとはチームを変えられません"
                           f"（**{option_name(pred, res.choice)}** に {PT} {res.bet:,} を賭けています）。",
             }[res.reason]
             return await interaction.response.send_message(msg, ephemeral=True)
@@ -399,7 +399,7 @@ class PredictCog(commands.Cog):
             msg = f"{e('refresh')}予想を **{option_name(pred, res.previous)}** → **{name}** に変えました。"
         else:
             msg = f"{e('check')}**{name}** を予想しました。"
-        msg += "\n-# DPも賭けるときは「DPを賭ける」から。締切までは選び直せます（DPを賭けたあとは変えられません）。"
+        msg += "\n-# FPも賭けるときは「FPを賭ける」から。締切までは選び直せます（FPを賭けたあとは変えられません）。"
         await interaction.response.send_message(msg, ephemeral=True)
         self.dirty.add(pid)
         if res.previous is None:
@@ -417,7 +417,7 @@ class PredictCog(commands.Cog):
         member = await EconomyDB.get_member(interaction.guild_id, interaction.user.id)
         if not member["wallet"]:
             return await interaction.response.send_message(
-                f"{e('cross')}財布を作成していないため、DPは賭けられません（チームを選ぶだけでも参加できます）。", ephemeral=True)
+                f"{e('cross')}財布を作成していないため、FPは賭けられません（チームを選ぶだけでも参加できます）。", ephemeral=True)
         await interaction.response.send_modal(BetModal(self, pred, mine["choice"], member["dp"], mine["bet"]))
 
     async def on_bet_submit(self, interaction: discord.Interaction, pid: int, choice: int, value: str):
@@ -430,16 +430,16 @@ class PredictCog(commands.Cog):
                 "not_found": f"{e('cross')}この予想は見つかりません。",
                 "closed": f"{e('lock')}この予想は締め切られています。",
                 "no_pick": f"{e('alert')}先にチームのボタンで予想を選んでください。",
-                "changed": f"{e('alert')}予想したチームが変わっています。もう一度「DPを賭ける」から賭けてください。",
-                "min_bet": f"{e('cross')}{P.MIN_BET} DP 以上から賭けられます。",
-                "no_wallet": f"{e('cross')}財布を作成していないため、DPは賭けられません。",
-                "short": f"{e('cross')}DPが足りません（所持: {PT} {res.balance:,}）。",
+                "changed": f"{e('alert')}予想したチームが変わっています。もう一度「FPを賭ける」から賭けてください。",
+                "min_bet": f"{e('cross')}{P.MIN_BET} FP 以上から賭けられます。",
+                "no_wallet": f"{e('cross')}財布を作成していないため、FPは賭けられません。",
+                "short": f"{e('cross')}FPが足りません（所持: {PT} {res.balance:,}）。",
             }[res.reason]
             return await interaction.response.send_message(msg, ephemeral=True)
         pred = await P.get(pid)
         await interaction.response.send_message(
-            f"{e('coin')}**{option_name(pred, choice)}** に {PT} {amount:,} を賭けました"
-            f"（この予想に合計 {PT} {res.bet:,}・残り {PT} {res.balance:,}）。\n-# DPを賭けたあとはチームを変えられません。",
+            f"{e('points')}**{option_name(pred, choice)}** に {PT} {amount:,} を賭けました"
+            f"（この予想に合計 {PT} {res.bet:,}・残り {PT} {res.balance:,}）。\n-# FPを賭けたあとはチームを変えられません。",
             ephemeral=True)
         self.dirty.add(pid)
 
@@ -456,9 +456,9 @@ class PredictCog(commands.Cog):
             if other and mine_side:
                 text += f"\n-# 今の倍率なら、当たると約 {PT} {mine['bet'] + mine['bet'] * other // mine_side:,} が戻ります。"
             else:
-                text += "\n-# まだ相手側に賭けがありません。相手がいないまま終わると賭けたDPはそのまま返ります。"
+                text += "\n-# まだ相手側に賭けがありません。相手がいないまま終わると賭けたFPはそのまま返ります。"
         else:
-            text += "（DPは賭けていません）"
+            text += "（FPは賭けていません）"
         await interaction.response.send_message(text, ephemeral=True)
 
     # ------------------------------------------------------------ コマンド（メンバー）
@@ -480,7 +480,7 @@ class PredictCog(commands.Cog):
         embed = discord.Embed(title=f"{e('predict')}予想の一覧", description="\n".join(lines), color=RED)
         await interaction.response.send_message(embed=embed, ephemeral=True)
 
-    @predict.command(name="me", description="予想の成績（的中率・連続的中・DP収支）を表示します")
+    @predict.command(name="me", description="予想の成績（的中率・連続的中・FP収支）を表示します")
     @app_commands.describe(member="確認したいメンバー（空欄で自分）")
     async def cmd_me(self, interaction: discord.Interaction, member: discord.Member = None):
         target = member or interaction.user
@@ -493,7 +493,7 @@ class PredictCog(commands.Cog):
         embed.add_field(name="的中率", value=acc, inline=True)
         embed.add_field(name="連続的中", value=f"今 {s['current_streak']} 回 / 最長 {s['best_streak']} 回", inline=True)
         sign = "+" if s["profit"] > 0 else ""
-        embed.add_field(name="DP収支", value=f"{sign}{s['profit']:,} {PT}", inline=True)
+        embed.add_field(name="FP収支", value=f"{sign}{s['profit']:,} {PT}", inline=True)
         if s["total"] >= P.MIN_PICKS_FOR_ACCURACY:
             ranked = [uid for uid, _ in P.rank(await P.prediction_stats(interaction.guild_id), "accuracy")
                       if interaction.guild.get_member(int(uid))]
@@ -512,7 +512,7 @@ class PredictCog(commands.Cog):
         embed.set_footer(text=f"的中率ランキングは {P.MIN_PICKS_FOR_ACCURACY} 回以上予想した人が対象です")
         await interaction.response.send_message(embed=embed)
 
-    @predict.command(name="ranking", description="予想のランキング（的中率・的中数・連続的中・DP収支）を表示します")
+    @predict.command(name="ranking", description="予想のランキング（的中率・的中数・連続的中・FP収支）を表示します")
     @app_commands.describe(view="ランキングの項目")
     @app_commands.choices(view=[app_commands.Choice(name=label, value=key) for key, (label, _, _) in P.RANKING_VIEWS.items()])
     async def cmd_ranking(self, interaction: discord.Interaction, view: app_commands.Choice[str] = None):
@@ -643,7 +643,7 @@ class PredictCog(commands.Cog):
         await EconomyDB.log_admin(interaction.guild_id, interaction.user.id, None, "予想", f"#{prediction}「{pred['title']}」の結果を「{name}」で確定")
         await interaction.followup.send(f"{e('check')}結果を **{name}** で確定しました（的中 {s.correct} / {s.picks}人）。", ephemeral=True)
 
-    @predict.command(name="cancel", description="[運営] 予想を中止し、賭けられたDPを全額返します")
+    @predict.command(name="cancel", description="[運営] 予想を中止し、賭けられたFPを全額返します")
     @app_commands.describe(prediction="中止する予想")
     @app_commands.autocomplete(prediction=active_autocomplete)
     async def cmd_cancel(self, interaction: discord.Interaction, prediction: int):
@@ -656,7 +656,7 @@ class PredictCog(commands.Cog):
         s = await self.cancel_one(prediction)
         if not s:
             return await interaction.followup.send(f"{e('alert')}この予想はすでに精算・中止されています。", ephemeral=True)
-        await EconomyDB.log_admin(interaction.guild_id, interaction.user.id, None, "予想", f"#{prediction}「{pred['title']}」を中止（{s.pool:,} DP を返金）")
+        await EconomyDB.log_admin(interaction.guild_id, interaction.user.id, None, "予想", f"#{prediction}「{pred['title']}」を中止（{s.pool:,} FP を返金）")
         await interaction.followup.send(f"{e('check')}中止して、{PT} {s.pool:,} を返しました。", ephemeral=True)
 
 

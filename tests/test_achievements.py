@@ -70,7 +70,7 @@ def test_unlock_with_rewards_and_title(tmp_path):
         # 2回目は何も解除されない
         assert await ach.check_and_unlock(member) == []
 
-        # 報酬DPがDP履歴に残っている
+        # 報酬FPがFP履歴に残っている
         assert await EconomyDB.count_ledger("g", "u", "achievement:%") == len(got)
 
         # 限定称号つきの実績を手動で付与 → 非売品の称号を所持
