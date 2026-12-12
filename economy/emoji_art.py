@@ -1,8 +1,7 @@
 """BOT専用のカスタム絵文字（アイコン）を描く。
 
-プロフィールカードと同じ「右上と左下を斜めに落とした」ダークのタイルに、太い白線のアイコンと
-右上のアクセントの斜線を入れて統一感を出している。アクセントは基本はVALORANTレッドで、
-実績カテゴリーはカテゴリーの色、順位メダルは金・銀・銅。
+角を丸めた黒い正方形のタイルに、上が明るく下が濃い赤のグラデーションでアイコンを描く。
+色に意味があるもの（勝敗の丸・順位メダル・実績カテゴリー）はタイルを付けず、背景透過でその色を使う。
 絵柄を変えたら ICON_VERSION を上げると、次の起動時にDiscord側の絵文字も描き直される。
 """
 import math
@@ -15,34 +14,54 @@ from economy.achievement_render import draw_icon
 from economy.achievements import CATEGORIES
 from economy.render import SCALE, hex_to_rgb
 
-ICON_VERSION = 2
+ICON_VERSION = 3
 SIZE = 128          # Discordにアップロードする大きさ
 R = 4               # 描くときの倍率（縮小してなめらかにする）
 N = SIZE * R
 
-TILE_TOP = (44, 49, 58)
-TILE_BOTTOM = (20, 23, 29)
+TILE_TOP = (26, 26, 30)       # 黒いタイル（上がほんの少し明るい）
+TILE_BOTTOM = (8, 8, 10)
+TILE_EDGE = (255, 255, 255, 22)  # ダークモードでもタイルの形が分かるよう、ふちを薄く明るくする
+ROUND = 0.22                 # 角の丸み（タイルの一辺に対する割合）
 WHITE = (245, 246, 248, 255)
 HOLE = (0, 0, 0, 0)          # くり抜き（下のタイルが見える）
 RED = "#FF4655"              # VALORANTレッド
-CUT = 0.2                    # 角を落とす量（タイルの一辺に対する割合）
 
 
-def _tile(accent: str) -> Image.Image:
+def _tile() -> Image.Image:
     img = Image.new("RGBA", (N, N), (0, 0, 0, 0))
     grad = Image.linear_gradient("L").resize((N, N))
     fill = Image.composite(Image.new("RGBA", (N, N), (*TILE_BOTTOM, 255)), Image.new("RGBA", (N, N), (*TILE_TOP, 255)), grad)
-    m, c = 2 * R, N * CUT
+    m = 2 * R
+    box, rad = (m, m, N - 1 - m, N - 1 - m), int(N * ROUND)
     mask = Image.new("L", (N, N), 0)
-    ImageDraw.Draw(mask).polygon([(m, m), (N - m - c, m), (N - m, m + c), (N - m, N - m), (m + c, N - m), (m, N - m - c)], fill=255)
+    ImageDraw.Draw(mask).rounded_rectangle(box, radius=rad, fill=255)
     img.paste(fill, (0, 0), mask)
-    d = ImageDraw.Draw(img)
-    # 上側のふちだけ少し明るくして立体感を出す
-    d.line([(m, m + R), (N - m - c, m + R)], fill=(255, 255, 255, 40), width=2 * R)
-    # 右上の斜めのカットに沿ったアクセント
-    o, w = 0.075 * N, 0.045 * N
-    d.polygon([(N - m - c - o, m), (N - m - c - o + w, m), (N - m, m + c + o - w), (N - m, m + c + o)], fill=(*hex_to_rgb(accent), 255))
+    ImageDraw.Draw(img).rounded_rectangle(box, radius=rad, outline=TILE_EDGE, width=R)
     return img
+
+
+def _mix(rgb, to, t):
+    return tuple(round(a + (b - a) * t) for a, b in zip(rgb, to))
+
+
+def _gradient(color: str, top: int, bottom: int) -> Image.Image:
+    """上は少し明るく、下は濃くした color の縦グラデーション（top〜bottom の範囲で変化させる）"""
+    rgb = hex_to_rgb(color)
+    light, dark = _mix(rgb, (255, 255, 255), 0.28), _mix(rgb, (0, 0, 0), 0.38)
+    h = max(1, bottom - top)
+    ramp = Image.new("L", (1, N))
+    ramp.putdata([min(255, max(0, round((y - top) * 255 / h))) for y in range(N)])
+    t = ramp.resize((N, N))
+    return Image.composite(Image.new("RGBA", (N, N), (*dark, 255)), Image.new("RGBA", (N, N), (*light, 255)), t)
+
+
+def _paint(glyph: Image.Image, color: str) -> Image.Image:
+    """白で描いたアイコンの形を、color のグラデーションで塗り直す"""
+    box = glyph.getbbox() or (0, 0, N, N)
+    out = _gradient(color, box[1], box[3])
+    out.putalpha(glyph.getchannel("A"))
+    return out
 
 
 class Pen:
@@ -270,10 +289,12 @@ def _folder(p):  # データ
 def _medal(num, color):
     """順位メダル。小さくても順位が分かるよう、メダルだけは金・銀・銅の色で塗る"""
     def draw(p):
-        p.poly((-0.62, -0.98), (-0.2, -0.98), (0.12, -0.3), (-0.3, -0.3))
-        p.poly((0.62, -0.98), (0.2, -0.98), (-0.12, -0.3), (0.3, -0.3))
+        ribbon = (*_mix(hex_to_rgb(color), (0, 0, 0), 0.4), 255)
+        p.poly((-0.62, -0.98), (-0.2, -0.98), (0.12, -0.3), (-0.3, -0.3), fill=ribbon)
+        p.poly((0.62, -0.98), (0.2, -0.98), (-0.12, -0.3), (0.3, -0.3), fill=ribbon)
         p.dot(0, 0.32, 0.64, fill=(*hex_to_rgb(color), 255))
-        p.text(0, 0.34, str(num), 0.9, fill=(*TILE_BOTTOM, 255))
+        p.dot(0, 0.32, 0.5, fill=(*_mix(hex_to_rgb(color), (255, 255, 255), 0.25), 255))
+        p.text(0, 0.34, str(num), 0.8, fill=(*_mix(hex_to_rgb(color), (0, 0, 0), 0.65), 255))
     return draw
 
 
@@ -405,7 +426,7 @@ def _predict(p):  # 予想（水晶玉）
 def _dot(color):
     """勝敗・チームなどの色の印"""
     def draw(p):
-        p.dot(0, 0, 0.6, fill=(*hex_to_rgb(color), 255))
+        p.dot(0, 0, 0.75, fill=(*hex_to_rgb(color), 255))
     return draw
 
 
@@ -450,7 +471,7 @@ def _badge(key):
     return draw
 
 
-# キー → (描き方, アクセント色)
+# キー → (描き方, 色)
 ICONS = {
     "intro": (_intro, RED),
     "edit": (_edit, RED),
@@ -480,7 +501,7 @@ ICONS = {
     "trophy": (_badge("ranking"), RED),
     "coin": (_badge("economy"), RED),
     "levelup": (_badge("level"), RED),
-    "flame": (_badge("flame"), "#FF7A45"),
+    "flame": (_badge("flame"), RED),
     **{f"medal{n}": (_medal(n, color), color) for n, color in ((1, "#FFC94A"), (2, "#C9D1DC"), (3, "#D08A4E"))},
     # VALORANT・VC・掲示板
     "door": (_door, RED),
@@ -501,7 +522,7 @@ ICONS = {
     "trash": (_trash, RED),
     "megaphone": (_megaphone, RED),
     "gear": (_gear, RED),
-    "predict": (_predict, "#C77DFF"),
+    "predict": (_predict, RED),
     "users": (_badge("community"), RED),
     "eye": (_eye, RED),
     "eye_off": (lambda p: _eye(p, closed=True), RED),
@@ -511,17 +532,25 @@ ICONS = {
     "dot_red": (_dot("#FF4655"), "#FF4655"),
     "dot_blue": (_dot("#4DA3FF"), "#4DA3FF"),
     "dot_green": (_dot("#2ECC71"), "#2ECC71"),
-    # 実績カテゴリー（cat_<カテゴリーキー>）。アクセントはカテゴリーの色
+    # 実績カテゴリー（cat_<カテゴリーキー>）。カテゴリーの色で描く
     **{f"cat_{c.key}": (_badge(c.icon), c.color) for c in CATEGORIES},
 }
 
 
+# 色に意味があるものはタイルを付けず（背景透過）、その色で描く。メダルは絵柄に色が付いているのでそのまま
+PAINTED = {"medal1", "medal2", "medal3"}
+TRANSPARENT = PAINTED | {"dot_red", "dot_blue", "dot_green"} | {f"cat_{c.key}" for c in CATEGORIES}
+
+
 def render_icon(key: str) -> bytes:
-    draw, accent = ICONS[key]
-    img = _tile(accent)
+    draw, color = ICONS[key]
     glyph = Image.new("RGBA", (N, N), (0, 0, 0, 0))
     draw(Pen(glyph))
-    img.alpha_composite(glyph)
+    if key in TRANSPARENT:
+        img = glyph if key in PAINTED else _paint(glyph, color)
+    else:
+        img = _tile()
+        img.alpha_composite(_paint(glyph, color))
     out = img.resize((SIZE, SIZE), Image.LANCZOS)
     buf = BytesIO()
     out.save(buf, "PNG", optimize=True)
