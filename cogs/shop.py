@@ -41,7 +41,7 @@ class ItemSelect(discord.ui.Select):
         items = view.page_items()
         for item in items:
             if view.mode == "shop":
-                status = "所持済み" if item["id"] in view.owned else f"{item['price']:,} DP"
+                status = "所持済み" if item["id"] in view.owned else f"{item['price']:,} FP"
             else:
                 status = "装備中" if view.equipped_id() == item["id"] else "所持"
             icon = "equipped" if view.equipped_id() == item["id"] else "check" if item["id"] in view.owned else KIND_ICON[item["kind"]]
@@ -127,7 +127,7 @@ class ShopView(discord.ui.View):
         title = f"{e('cart')}DALZ SHOP" if self.mode == "shop" else f"{e('palette')}プロフィール着せ替え"
         lines = []
         if self.stats["wallet"]:
-            lines.append(f"**所持DP** : {self.stats['dp']:,} {P}")
+            lines.append(f"**所持FP** : {self.stats['dp']:,} {P}")
         else:
             lines.append(f"{e('alert')}財布を作成すると購入できるようになります。")
         lines.append(f"**カテゴリー** : {e(KIND_ICON[self.kind])}{config.ITEM_KINDS[self.kind]}")
@@ -142,7 +142,7 @@ class ShopView(discord.ui.View):
             if item["id"] in self.owned:
                 lines.append("- **状態** : " + (f"{e('equipped')}装備中" if self.equipped_id() == item["id"] else f"{e('check')}所持済み"))
             elif self.stats["wallet"] and self.stats["dp"] < item["price"]:
-                lines.append(f"- **状態** : DPが {item['price'] - self.stats['dp']:,} 足りません")
+                lines.append(f"- **状態** : FPが {item['price'] - self.stats['dp']:,} 足りません")
             lines.append("-# 下の画像は試着プレビューです")
         elif self.selected == "default":
             lines.append(f"\n## {e('back')}デフォルト\n-# 下の画像は試着プレビューです")
@@ -229,7 +229,7 @@ class ShopCog(commands.Cog):
         view = ShopView(interaction.user, mode, items, stats, owned)
         await interaction.response.send_message(embed=view.build_embed(), view=view, ephemeral=True)
 
-    @app_commands.command(name="shop", description="DPでプロフィールカードの背景・フォント・称号・カラーを購入します")
+    @app_commands.command(name="shop", description="FPでプロフィールカードの背景・フォント・称号・カラーを購入します")
     async def shop(self, interaction: discord.Interaction):
         await self._open(interaction, "shop")
 
@@ -242,13 +242,13 @@ class ShopCog(commands.Cog):
         items = await EconomyDB.list_items(interaction.guild_id, active_only=False)
         choices = []
         for item in items:
-            label = f"#{item['id']} {item_label(item, icon=False)} ({item['price']} DP){'' if item['active'] else ' [販売停止]'}"
+            label = f"#{item['id']} {item_label(item, icon=False)} ({item['price']} FP){'' if item['active'] else ' [販売停止]'}"
             if current.lower() in label.lower():
                 choices.append(app_commands.Choice(name=label[:100], value=str(item["id"])))
         return choices[:25]
 
     @admin.command(name="add_background", description="背景画像を商品として登録します（1200x640に自動で切り抜き）")
-    @app_commands.describe(name="商品名", price="価格(DP)", image="背景画像", description="説明（任意）")
+    @app_commands.describe(name="商品名", price="価格(FP)", image="背景画像", description="説明（任意）")
     async def add_background(self, interaction: discord.Interaction, name: app_commands.Range[str, 1, 50],
                              price: app_commands.Range[int, 0], image: discord.Attachment, description: app_commands.Range[str, 0, 80] = None):
         if not (image.content_type or "").startswith("image/"):
@@ -258,10 +258,10 @@ class ShopCog(commands.Cog):
             item_id = await shop_admin.add_background(interaction.guild_id, name, price, description, await image.read())
         except shop_admin.ShopError as err:
             return await interaction.followup.send(f"{e('cross')}{err}", ephemeral=True)
-        await interaction.followup.send(f"{e('check')}背景 **{name}**（#{item_id} / {price:,} DP）を登録しました。", ephemeral=True)
+        await interaction.followup.send(f"{e('check')}背景 **{name}**（#{item_id} / {price:,} FP）を登録しました。", ephemeral=True)
 
     @admin.command(name="add_font", description="フォントファイル(.ttf/.otf)を商品として登録します")
-    @app_commands.describe(name="商品名", price="価格(DP)", font_file="フォントファイル", description="説明（任意）")
+    @app_commands.describe(name="商品名", price="価格(FP)", font_file="フォントファイル", description="説明（任意）")
     async def add_font(self, interaction: discord.Interaction, name: app_commands.Range[str, 1, 50],
                        price: app_commands.Range[int, 0], font_file: discord.Attachment, description: app_commands.Range[str, 0, 80] = None):
         await interaction.response.defer(ephemeral=True)
@@ -271,17 +271,17 @@ class ShopCog(commands.Cog):
         except shop_admin.ShopError as err:
             return await interaction.followup.send(f"{e('cross')}{err}", ephemeral=True)
         warn = "" if has_japanese else f"\n{e('alert')}このフォントは日本語（かな・漢字）を含まないため、日本語部分はデフォルトフォントで表示されます。"
-        await interaction.followup.send(f"{e('check')}フォント **{name}**（#{item_id} / {price:,} DP）を登録しました。{warn}\n-# フォントのライセンスが再配布・商用利用に問題ないか確認してください。", ephemeral=True)
+        await interaction.followup.send(f"{e('check')}フォント **{name}**（#{item_id} / {price:,} FP）を登録しました。{warn}\n-# フォントのライセンスが再配布・商用利用に問題ないか確認してください。", ephemeral=True)
 
     @admin.command(name="add_title", description="称号を商品として登録します")
-    @app_commands.describe(text="カードに表示する称号", price="価格(DP)", description="説明（任意）")
+    @app_commands.describe(text="カードに表示する称号", price="価格(FP)", description="説明（任意）")
     async def add_title(self, interaction: discord.Interaction, text: app_commands.Range[str, 1, 30],
                         price: app_commands.Range[int, 0], description: app_commands.Range[str, 0, 80] = None):
         item_id = await shop_admin.add_title(interaction.guild_id, text, price, description)
-        await interaction.response.send_message(f"{e('check')}称号 **{text}**（#{item_id} / {price:,} DP）を登録しました。", ephemeral=True)
+        await interaction.response.send_message(f"{e('check')}称号 **{text}**（#{item_id} / {price:,} FP）を登録しました。", ephemeral=True)
 
     @admin.command(name="add_color", description="テーマカラー（リング・バー・称号の色）を商品として登録します")
-    @app_commands.describe(name="商品名", price="価格(DP)", color="カラーコード（例: #5DE2FF）", description="説明（任意）")
+    @app_commands.describe(name="商品名", price="価格(FP)", color="カラーコード（例: #5DE2FF）", description="説明（任意）")
     async def add_color(self, interaction: discord.Interaction, name: app_commands.Range[str, 1, 50],
                         price: app_commands.Range[int, 0], color: str, description: app_commands.Range[str, 0, 80] = None):
         try:
@@ -289,7 +289,7 @@ class ShopCog(commands.Cog):
         except shop_admin.ShopError as err:
             return await interaction.response.send_message(f"{e('cross')}{err}", ephemeral=True)
         item_id = await EconomyDB.add_item(interaction.guild_id, "color", name, price, description, value=value)
-        await interaction.response.send_message(f"{e('check')}テーマカラー **{name}** `{value}`（#{item_id} / {price:,} DP）を登録しました。", ephemeral=True)
+        await interaction.response.send_message(f"{e('check')}テーマカラー **{name}** `{value}`（#{item_id} / {price:,} FP）を登録しました。", ephemeral=True)
 
     @admin.command(name="edit", description="商品の価格・名前・説明・販売状態を変更します")
     @app_commands.describe(item="対象の商品", price="新しい価格", name="新しい名前", description="新しい説明", on_sale="販売中にするか")
@@ -324,7 +324,7 @@ class ShopCog(commands.Cog):
         if not items:
             return await interaction.response.send_message("商品がありません。`/shop_admin seed` でスターター商品を登録できます。", ephemeral=True)
         lines = [
-            f"`#{i['id']}` {item_label(i)} — {i['price']:,} DP{'' if i['active'] else ' ~~販売停止~~'}"
+            f"`#{i['id']}` {item_label(i)} — {i['price']:,} FP{'' if i['active'] else ' ~~販売停止~~'}"
             for i in items
         ]
         text = "\n".join(lines)

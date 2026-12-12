@@ -142,10 +142,10 @@ def test_pick_change_and_bet_lock(tmp_path):
         r = await P.pick("g", pid, "u", 1, now=NOW)
         assert r.ok and r.previous is None
         assert (await P.pick("g", pid, "u", 1, now=NOW)).reason == "same"
-        r = await P.pick("g", pid, "u", 2, now=NOW)  # DPを賭けるまでは選び直せる
+        r = await P.pick("g", pid, "u", 2, now=NOW)  # FPを賭けるまでは選び直せる
         assert r.ok and r.previous == 1
 
-        # 財布がないとDPは賭けられない
+        # 財布がないとFPは賭けられない
         assert (await P.add_bet("g", pid, "u", 2, 100, now=NOW)).reason == "no_wallet"
         await wallet("g", "u", 500)
         assert (await P.add_bet("g", pid, "u", 2, P.MIN_BET - 1, now=NOW)).reason == "min_bet"
@@ -156,7 +156,7 @@ def test_pick_change_and_bet_lock(tmp_path):
         r = await P.add_bet("g", pid, "u", 2, 50, now=NOW)  # 同じ側への追加はできる
         assert r.ok and r.bet == 150 and await dp_of("g", "u") == 350
 
-        # DPを賭けたあとはチームを変えられない
+        # FPを賭けたあとはチームを変えられない
         assert (await P.pick("g", pid, "u", 1, now=NOW)).reason == "locked"
         assert (await P.add_bet("g", pid, "x", 1, 100, now=NOW)).reason == "no_pick"
 
@@ -182,7 +182,7 @@ def test_settle_pays_out_once(tmp_path):
         await P.pick("g", pid, "a", 1, now=NOW)
         await P.pick("g", pid, "b", 1, now=NOW)
         await P.pick("g", pid, "c", 2, now=NOW)
-        await P.pick("g", pid, "n", 1, now=NOW)  # DPなしで参加
+        await P.pick("g", pid, "n", 1, now=NOW)  # FPなしで参加
         await P.add_bet("g", pid, "a", 1, 100, now=NOW)
         await P.add_bet("g", pid, "b", 1, 300, now=NOW)
         await P.add_bet("g", pid, "c", 2, 200, now=NOW)
@@ -218,7 +218,7 @@ def test_settle_concurrently_only_once(tmp_path):
         results = await asyncio.gather(*(P.settle(pid, 1) for _ in range(5)), P.cancel(pid))
         assert sum(r is not None for r in results) == 1
         total = await dp_of("g", "a") + await dp_of("g", "c")
-        assert total == 2000  # DPが増えも減りもしない
+        assert total == 2000  # FPが増えも減りもしない
 
     asyncio.run(run())
 
@@ -230,7 +230,7 @@ def test_one_sided_bets_are_refunded(tmp_path):
         pid = await new_pred()
         await wallet("g", "a", 1000)
         await P.pick("g", pid, "a", 2, now=NOW)
-        await P.pick("g", pid, "b", 1, now=NOW)  # 当たった人はDPを賭けていない
+        await P.pick("g", pid, "b", 1, now=NOW)  # 当たった人はFPを賭けていない
         await P.add_bet("g", pid, "a", 2, 300, now=NOW)
         s = await P.settle(pid, 1)
         assert s.refunded and s.payouts == {"a": 300}

@@ -1,4 +1,4 @@
-"""運営専用: メンバーデータ（XP・DP・統計・実績・アイテム）の確認・編集・リセット"""
+"""運営専用: メンバーデータ（XP・FP・統計・実績・アイテム）の確認・編集・リセット"""
 import datetime
 
 import discord
@@ -35,7 +35,7 @@ async def member_embed(member: discord.Member) -> discord.Embed:
     embed = discord.Embed(title=f"{e('folder')}{member.display_name} のデータ", color=0x5865F2)
     embed.set_thumbnail(url=member.display_avatar.url)
     embed.add_field(name="レベル", value=f"Lv.{calculate_level_from_xp(stats['xp'])}（{stats['xp']:,} XP）", inline=True)
-    embed.add_field(name="DP", value=f"{stats['dp']:,} {P}\n財布: {'作成済み' if stats['wallet'] else '未作成'}", inline=True)
+    embed.add_field(name="FP", value=f"{stats['dp']:,} {P}\n財布: {'作成済み' if stats['wallet'] else '未作成'}", inline=True)
     embed.add_field(name="実績", value=f"{len(unlocked)} / {len(ACHIEVEMENTS)}", inline=True)
     embed.add_field(name="統計", value=f"メッセージ {stats['messages']:,}\nリアクション {stats['reactions']:,}\nVC {stats['vc_seconds'] // 3600}時間{stats['vc_seconds'] % 3600 // 60}分", inline=True)
     embed.add_field(name="デイリー", value=f"受取 {stats['daily_total']}回\n連続 {stats['daily_streak']}日（最長 {stats['best_streak']}日）\n最終 {last_daily}", inline=True)
@@ -147,7 +147,7 @@ class ResetSelect(discord.ui.Select):
 
         await interaction.response.send_message(
             f"{e('alert')}{panel.member.mention} の **{RESET_PARTS[part][0]}** をリセットします。元に戻せません。\n"
-            "-# 実績をリセットしても、受け取り済みの報酬（DP・XP・称号）はそのまま残ります。",
+            "-# 実績をリセットしても、受け取り済みの報酬（FP・XP・称号）はそのまま残ります。",
             view=ConfirmView(interaction.user.id, do_reset, "リセットする"), ephemeral=True
         )
 
@@ -315,7 +315,7 @@ class AdminDataCog(commands.Cog):
 
         await interaction.response.send_message(
             f"{e('alert')}{member.mention} の **{part.name}** をリセットします。元に戻せません。\n"
-            "-# 実績をリセットしても、受け取り済みの報酬（DP・XP・称号）はそのまま残ります。",
+            "-# 実績をリセットしても、受け取り済みの報酬（FP・XP・称号）はそのまま残ります。",
             view=ConfirmView(interaction.user.id, do_reset, "リセットする"), ephemeral=True
         )
 

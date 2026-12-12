@@ -68,10 +68,10 @@ class WalletView(discord.ui.View):
 def wallet_panel_embed() -> discord.Embed:
     return discord.Embed(
         description=(
-            f"## {e('coin')}Dalz Points の財布\n"
-            "財布を作るとサーバーでの活動で **Dalz Points (DP)** が貯まり、\n"
+            f"## {e('coin')}FAN Point の財布\n"
+            "財布を作るとサーバーでの活動で **FAN Point (FP)** が貯まり、\n"
             "`/shop` でプロフィールカードの **背景・フォント・称号・テーマカラー** を購入できます。\n\n"
-            "**DPの貯め方**\n"
+            "**FPの貯め方**\n"
             "- `/daily` のデイリー報酬（連続ログインでボーナス）\n"
             "- レベルアップ報酬\n"
             "- チャットやVCでの活動\n"
@@ -103,7 +103,7 @@ class CardCog(commands.Cog):
     async def cog_unload(self):
         self.vc_tracker.cancel()
 
-    dp_group = app_commands.Group(name="dp", description="管理者用: DP管理コマンド", default_permissions=discord.Permissions(administrator=True))
+    dp_group = app_commands.Group(name="fp", description="管理者用: FP管理コマンド", default_permissions=discord.Permissions(administrator=True))
     xp_group = app_commands.Group(name="xp", description="管理者用: XP管理コマンド", default_permissions=discord.Permissions(administrator=True))
 
     async def _reply_error(self, interaction: discord.Interaction, message: str = None):
@@ -158,7 +158,7 @@ class CardCog(commands.Cog):
 
     @tasks.loop(minutes=1)
     async def vc_tracker(self):
-        """1分ごとにVC参加者へ時間・XP・DPを加算（再起動しても取りこぼさない）"""
+        """1分ごとにVC参加者へ時間・XP・FPを加算（再起動しても取りこぼさない）"""
         self.vc_minute += 1
         for guild in self.bot.guilds:
             for vc in guild.voice_channels + guild.stage_channels:
@@ -214,7 +214,7 @@ class CardCog(commands.Cog):
         self.bot.dispatch("economy_activity", interaction.user, interaction.channel, True)
 
     # --- デイリー ---
-    @app_commands.command(name="daily", description="デイリー報酬（XP・DP）を受け取ります")
+    @app_commands.command(name="daily", description="デイリー報酬（XP・FP）を受け取ります")
     async def daily(self, interaction: discord.Interaction):
         if not interaction.guild:
             return await interaction.response.send_message(f"{e('cross')}サーバー内でのみ使用できます。", ephemeral=True)
@@ -228,9 +228,9 @@ class CardCog(commands.Cog):
         level, xp_in_level, needed, progress = get_level_progress(stats["xp"])
         lines = [f"## {config.XP_EMOJI} デイリー報酬を受け取りました！", f"- **XP** : +{result.xp}"]
         if result.dp:
-            lines.append(f"- **DP** : +{result.dp:,} {P}")
+            lines.append(f"- **FP** : +{result.dp:,} {P}")
         else:
-            lines.append("- **DP** : 財布を作成するとDPも受け取れます")
+            lines.append("- **FP** : 財布を作成するとFPも受け取れます")
         lines.append(f"- **連続ログイン** : {e('flame')}{result.streak}日目")
         lines.append(f"- **Level {level}** : {progress_bar(progress)} {int(progress * 100)}% ({xp_in_level}/{needed})")
         if result.level_up and result.level_up.dp_reward:
@@ -245,7 +245,7 @@ class CardCog(commands.Cog):
     @app_commands.describe(category="ランキングの項目を選択してください")
     @app_commands.choices(category=[
         app_commands.Choice(name="レベル", value="xp"),
-        app_commands.Choice(name="DP", value="dp"),
+        app_commands.Choice(name="FP", value="dp"),
         app_commands.Choice(name="メッセージ数", value="messages"),
         app_commands.Choice(name="リアクション数", value="reactions"),
         app_commands.Choice(name="VC合計時間", value="vc_seconds"),
@@ -283,7 +283,7 @@ class CardCog(commands.Cog):
         await interaction.channel.send(**await build_wallet_panel(self.bot, interaction.channel))
         await interaction.response.send_message(f"{e('check')}パネルを設置しました。", ephemeral=True)
 
-    @app_commands.command(name="wallet_delete", description="[管理者] 指定したメンバーの財布を削除し、DPを0にします")
+    @app_commands.command(name="wallet_delete", description="[管理者] 指定したメンバーの財布を削除し、FPを0にします")
     @app_commands.describe(member="財布を削除するメンバー")
     @app_commands.default_permissions(administrator=True)
     async def wallet_delete(self, interaction: discord.Interaction, member: discord.Member):
@@ -295,8 +295,8 @@ class CardCog(commands.Cog):
             except discord.HTTPException as err:
                 print(f"ロール剥奪エラー: {err}")
         await EconomyDB.delete_wallet(interaction.guild.id, member.id)
-        await EconomyDB.log_admin(interaction.guild.id, interaction.user.id, member.id, "財布", "財布を削除（DPを0に）")
-        await interaction.followup.send(f"{e('check')}{member.mention} の財布を削除し、DPをリセットしました。", ephemeral=True)
+        await EconomyDB.log_admin(interaction.guild.id, interaction.user.id, member.id, "財布", "財布を削除（FPを0に）")
+        await interaction.followup.send(f"{e('check')}{member.mention} の財布を削除し、FPをリセットしました。", ephemeral=True)
 
     # --- レベルアップ通知設定 ---
     @app_commands.command(name="levelup_notify", description="[管理者] レベルアップ通知の送り先を設定します")
@@ -312,7 +312,7 @@ class CardCog(commands.Cog):
         where = channel.mention if mode_value == "channel" else mode
         await interaction.response.send_message(f"{e('check')}レベルアップ通知: {where}", ephemeral=True)
 
-    # --- DP / XP 管理 ---
+    # --- FP / XP 管理 ---
     async def _resolve_targets(self, interaction, member, role, wallet_only):
         if member is None and role is None:
             await interaction.response.send_message(f"{e('cross')}メンバーまたはロールのいずれかを指定してください。", ephemeral=True)
@@ -338,28 +338,28 @@ class CardCog(commands.Cog):
         await interaction.response.defer()
         await EconomyDB.set_dp_bulk(interaction.guild.id, [t.id for t in targets], amount, mode, reason=f"admin:{interaction.user.id}")
         action = {"add": "付与", "remove": "没収", "set": "設定"}[mode]
-        await EconomyDB.log_admin(interaction.guild.id, interaction.user.id, member.id if member else None, "DP",
-                                  f"{amount:,} DP を{action}（{'ロール ' + role.name if role else member.display_name}・{len(targets)}人）")
+        await EconomyDB.log_admin(interaction.guild.id, interaction.user.id, member.id if member else None, "FP",
+                                  f"{amount:,} FP を{action}（{'ロール ' + role.name if role else member.display_name}・{len(targets)}人）")
         embed = discord.Embed(
-            title=f"{e('coin')}DP 操作完了",
-            description=f"{(member or role).mention} の DPを**{action}**しました。",
+            title=f"{e('coin')}FP 操作完了",
+            description=f"{(member or role).mention} の FPを**{action}**しました。",
             color=discord.Color.green()
         )
         embed.add_field(name="指定数", value=f"{amount:,} {P}", inline=True)
         embed.add_field(name="対象人数", value=f"{len(targets)} 人", inline=True)
         await interaction.followup.send(embed=embed)
 
-    @dp_group.command(name="add", description="指定したメンバーまたはロールにDPを付与します")
+    @dp_group.command(name="add", description="指定したメンバーまたはロールにFPを付与します")
     @app_commands.describe(amount="付与する量", member="対象のメンバー", role="対象のロール")
     async def dp_add(self, interaction: discord.Interaction, amount: int, member: discord.Member = None, role: discord.Role = None):
         await self._process_dp(interaction, amount, "add", member, role)
 
-    @dp_group.command(name="remove", description="指定したメンバーまたはロールからDPを没収します")
+    @dp_group.command(name="remove", description="指定したメンバーまたはロールからFPを没収します")
     @app_commands.describe(amount="没収する量", member="対象のメンバー", role="対象のロール")
     async def dp_remove(self, interaction: discord.Interaction, amount: int, member: discord.Member = None, role: discord.Role = None):
         await self._process_dp(interaction, amount, "remove", member, role)
 
-    @dp_group.command(name="set", description="指定したメンバーまたはロールのDPを指定値に上書きします")
+    @dp_group.command(name="set", description="指定したメンバーまたはロールのFPを指定値に上書きします")
     @app_commands.describe(amount="設定する値", member="対象のメンバー", role="対象のロール")
     async def dp_set(self, interaction: discord.Interaction, amount: int, member: discord.Member = None, role: discord.Role = None):
         await self._process_dp(interaction, amount, "set", member, role)

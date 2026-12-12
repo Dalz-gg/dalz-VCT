@@ -300,7 +300,7 @@ def render_profile_card(data: CardData) -> BytesIO:
         y += 46
     T(draw, x, y, f"@{data.username}", 20, (*MUTED, 255))
 
-    # --- LEVEL / RANK / DP ---
+    # --- LEVEL / RANK / FP ---
     y = 290
     cols = [("LEVEL", str(data.level)), ("RANK", f"#{data.rank}"),
             ("DALZ POINTS", f"{data.dp:,}" if data.wallet else "財布未作成")]

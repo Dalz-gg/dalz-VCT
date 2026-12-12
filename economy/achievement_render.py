@@ -236,7 +236,7 @@ def finish(img, w, h) -> BytesIO:
 
 
 def reward_text(ach: Achievement, wallet=True) -> str:
-    dp = f"+{ach.reward_dp:,} DP" if wallet else "DP（財布作成後）"
+    dp = f"+{ach.reward_dp:,} FP" if wallet else "FP（財布作成後）"
     return f"{dp}   +{ach.reward_xp} XP"
 
 
@@ -403,7 +403,7 @@ def render_unlock(unlock: Unlock, player_name: str) -> BytesIO:
     x += w + 12
     rewards = []
     if unlock.dp:
-        rewards.append(f"+{unlock.dp:,} DP")
+        rewards.append(f"+{unlock.dp:,} FP")
     rewards.append(f"+{unlock.xp} XP")
     if unlock.title:
         rewards.append(f"称号「{unlock.title}」")

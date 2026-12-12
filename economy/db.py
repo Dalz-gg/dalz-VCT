@@ -160,8 +160,8 @@ CREATE TABLE IF NOT EXISTS prediction_picks (
     guild_id TEXT NOT NULL,
     user_id TEXT NOT NULL,
     choice INTEGER NOT NULL,  -- 1 / 2
-    bet INTEGER NOT NULL DEFAULT 0,  -- 賭けたDP（0 = チームを選んだだけ）
-    payout INTEGER,           -- 精算後に払ったDP（賭けていなければ NULL）
+    bet INTEGER NOT NULL DEFAULT 0,  -- 賭けたFP（0 = チームを選んだだけ）
+    payout INTEGER,           -- 精算後に払ったFP（賭けていなければ NULL）
     correct INTEGER,          -- 精算後: 的中 1 / ハズレ 0
     picked_at TEXT NOT NULL,
     PRIMARY KEY (prediction_id, user_id)
@@ -187,7 +187,7 @@ EDITABLE_COLUMNS = ("xp", "dp", "messages", "reactions", "vc_seconds", "daily_to
 # リセットできる項目 → members テーブルで初期値に戻す列（achievements / items は別テーブル）
 RESET_PARTS = {
     "xp": ("XP・レベル", {"xp": 0}),
-    "dp": ("DP", {"dp": 0}),
+    "dp": ("FP", {"dp": 0}),
     "stats": ("統計（メッセージ・リアクション・VC時間）", {"messages": 0, "reactions": 0, "vc_seconds": 0}),
     "daily": ("デイリー（回数・連続記録）", {"last_daily_at": None, "daily_streak": 0, "daily_total": 0, "best_streak": 0}),
     "achievements": ("実績", {}),
@@ -308,7 +308,7 @@ class EconomyDB:
 
     @staticmethod
     async def _change_dp(db, gid, uid, amount, reason) -> int:
-        """DPを増減してログに残す。残高は0未満にならない。新しい残高を返す"""
+        """FPを増減してログに残す。残高は0未満にならない。新しい残高を返す"""
         await EconomyDB._ensure_member(db, gid, uid)
         await db.execute("UPDATE members SET dp = MAX(0, dp + ?) WHERE guild_id = ? AND user_id = ?", (amount, gid, uid))
         async with db.execute("SELECT dp FROM members WHERE guild_id = ? AND user_id = ?", (gid, uid)) as cur:
@@ -322,7 +322,7 @@ class EconomyDB:
 
     @staticmethod
     async def _grant_xp(db, gid, uid, amount, dp_amount=0, reason="activity"):
-        """XP（と財布持ちならDP）を付与。レベルが上がったら LevelUp を返す"""
+        """XP（と財布持ちならFP）を付与。レベルが上がったら LevelUp を返す"""
         member = await EconomyDB._fetch_member(db, gid, uid)
         old_level = calculate_level_from_xp(member["xp"])
         new_level = calculate_level_from_xp(member["xp"] + amount)
@@ -427,7 +427,7 @@ class EconomyDB:
 
     @staticmethod
     async def record_vc_minute(gid, user_ids, minute_counter: int):
-        """VCにいるメンバーに1分ぶんの時間とXPを加算。DPは数分に1回"""
+        """VCにいるメンバーに1分ぶんの時間とXPを加算。FPは数分に1回"""
         gid = str(gid)
         dp_amount, every = config.DP_PER_VC_MINUTES
         give_dp = minute_counter % every == 0
@@ -445,7 +445,7 @@ class EconomyDB:
         finally:
             await db.close()
 
-    # --- XP / DP 操作 ---
+    # --- XP / FP 操作 ---
     @staticmethod
     async def grant_xp(gid, uid, amount, reason="admin"):
         db = await EconomyDB._connect()
@@ -707,7 +707,7 @@ class EconomyDB:
 
     @staticmethod
     async def count_ledger(gid, uid, reason_like: str) -> int:
-        """DP履歴のうち理由が条件に合う件数（購入回数・予想の参加/的中回数など）"""
+        """FP履歴のうち理由が条件に合う件数（購入回数・予想の参加/的中回数など）"""
         db = await EconomyDB._connect()
         try:
             async with db.execute(
@@ -860,7 +860,7 @@ class EconomyDB:
                     return PurchaseResult(False, "すでに所持しています。", member["dp"], item)
             if member["dp"] < item["price"]:
                 await db.rollback()
-                return PurchaseResult(False, f"DPが足りません（あと {item['price'] - member['dp']} DP）。", member["dp"], item)
+                return PurchaseResult(False, f"FPが足りません（あと {item['price'] - member['dp']} FP）。", member["dp"], item)
             balance = await EconomyDB._change_dp(db, gid, uid, -item["price"], f"purchase:{item['id']}")
             await db.execute(
                 "INSERT INTO inventory (guild_id, user_id, item_id, acquired_at) VALUES (?, ?, ?, ?)",
@@ -1036,7 +1036,7 @@ class EconomyDB:
 
     @staticmethod
     async def get_ledger(gid, uid, limit=60, exclude=("message", "reaction", "vc")) -> list[dict]:
-        """DPの増減の記録（新しい順）。チャット・VCなど細かく積み上がるものは exclude で除く"""
+        """FPの増減の記録（新しい順）。チャット・VCなど細かく積み上がるものは exclude で除く"""
         query = "SELECT * FROM dp_ledger WHERE guild_id = ? AND user_id = ?"
         params = [str(gid), str(uid)]
         if exclude:

@@ -23,7 +23,7 @@ class AppEmoji:
         return format(str(self), spec)
 
 
-POINT_EMOJI = AppEmoji("points", "DP")    # data/images/dzpoint.png
+POINT_EMOJI = AppEmoji("points", "FP")    # FAN Point（economy/emoji_art.py の points）
 XP_EMOJI = AppEmoji("levelup", "XP")
 BRAND_NAME = "DALZ GAMES"
 DEFAULT_ACCENT = "#F2F2F2"  # 初期テーマカラーは白（レッド・ゴールドはショップで購入）
@@ -39,10 +39,10 @@ XP_BASE = 100  # Lv.N に必要な累計XP = XP_BASE * (N-1)^2
 XP_PER_MESSAGE = 3
 XP_PER_REACTION = 2
 XP_PER_VC_MINUTE = 1
-MESSAGE_XP_COOLDOWN = 30   # 秒。連投しても30秒に1回だけXP/DPが入る
+MESSAGE_XP_COOLDOWN = 30   # 秒。連投しても30秒に1回だけXP/FPが入る
 REACTION_XP_COOLDOWN = 10  # 秒
 
-# --- DP 獲得量（財布作成者のみ） ---
+# --- FP 獲得量（財布作成者のみ） ---
 DP_PER_MESSAGE = 1              # MESSAGE_XP_COOLDOWN ごとに1回
 DP_PER_VC_MINUTES = (1, 5)      # 5分ごとに1DP
 LEVEL_UP_DP_BASE = 50           # レベルアップ報酬 = BASE + 新レベル * PER_LEVEL

@@ -31,7 +31,7 @@ CATEGORIES = [
 ]
 CATEGORY_MAP = {c.key: c for c in CATEGORIES}
 
-# 報酬の大きさ（DP, XP）
+# 報酬の大きさ（FP, XP）
 SMALL, MEDIUM, LARGE, HUGE, EPIC = (30, 10), (80, 30), (200, 60), (500, 150), (1000, 300)
 
 
@@ -104,7 +104,7 @@ ACHIEVEMENTS = [
     A("collect_5", "コレクター", "アイテムを5つ所持する", "economy", "owned_items", 5, LARGE),
     A("collect_15", "大コレクター", "アイテムを15個所持する", "economy", "owned_items", 15, HUGE),
     A("dress_up", "フルカスタム", "背景・フォント・称号・カラーをすべて装備する", "economy", "equipped_kinds", 4, LARGE),
-    A("rich", "お金持ち", "10,000 DP を所持する", "economy", "dp", 10000, HUGE),
+    A("rich", "お金持ち", "10,000 FP を所持する", "economy", "dp", 10000, HUGE),
     # 予想（cogs/predict.py。チームを選ぶだけでも参加・的中になる）
     A("predict_1", "はじめての予想", "試合の予想に参加する", "economy", "prediction_picks", 1, MEDIUM),
     A("predict_hit_1", "初的中", "予想をはじめて的中させる", "economy", "prediction_correct", 1, MEDIUM),
@@ -118,7 +118,7 @@ ACHIEVEMENTS = [
     A("rank_msg_10", "チャットランカー", "メッセージ数ランキングでTOP10に入る", "ranking", "rank:messages", 10, LARGE),
     A("rank_react_10", "リアクションランカー", "リアクション数ランキングでTOP10に入る", "ranking", "rank:reactions", 10, LARGE),
     A("rank_vc_10", "VCランカー", "VC時間ランキングでTOP10に入る", "ranking", "rank:vc_seconds", 10, LARGE),
-    A("rank_dp_10", "資産家", "DPランキングでTOP10に入る（財布作成者のみ）", "ranking", "rank:dp", 10, LARGE),
+    A("rank_dp_10", "資産家", "FPランキングでTOP10に入る（財布作成者のみ）", "ranking", "rank:dp", 10, LARGE),
     # --- コミュニティ ---
     A("intro", "はじめまして！", "自己紹介チャンネルで自己紹介を投稿する", "community", "intro", 1, MEDIUM),
     A("bio", "ひとこと", "/profile_bio でカードに一言を設定する", "community", "bio", 1, SMALL),
@@ -132,7 +132,7 @@ ACHIEVEMENTS = [
     # --- シークレット ---
     A("night_owl", "深夜の住人", "深夜3時〜5時にメッセージを送る", "secret", "event", 1, LARGE, secret=True, hint="みんなが寝静まったころに…"),
     A("early_bird", "早起きエージェント", "朝5時〜7時にメッセージを送る", "secret", "event", 1, LARGE, secret=True, hint="朝日とともに…"),
-    A("lucky_777", "ラッキーセブン", "所持DPがちょうど777になる", "secret", "dp_777", 1, HUGE, secret=True, hint="財布の中身が縁起のいい数字に…"),
+    A("lucky_777", "ラッキーセブン", "所持FPがちょうど777になる", "secret", "dp_777", 1, HUGE, secret=True, hint="財布の中身が縁起のいい数字に…"),
     A("top1", "サーバーの頂点", "レベルランキングで1位になる", "secret", "rank:xp", 1, EPIC, secret=True, hint="誰よりも高みへ…"),
     A("achiever", "アチーバー", "実績を25個解除する", "secret", "achievements", 25, HUGE, secret=True, hint="実績をたくさん集めると…", reward_title="アチーバー"),
 ]
@@ -173,7 +173,7 @@ async def collect_metrics(member) -> dict:
     if getattr(member, "joined_at", None):
         metrics["member_days"] = (datetime.datetime.now(datetime.timezone.utc) - member.joined_at).days
 
-    # ランキング順位（その項目がまだ0なら圏外。DPは財布作成者のみ）と、ランキングに載っている人数
+    # ランキング順位（その項目がまだ0なら圏外。FPは財布作成者のみ）と、ランキングに載っている人数
     for column in RANKING_COLUMNS:
         ranked = stats[column] > 0 and (column != "dp" or stats["wallet"])
         metrics[f"rank:{column}"] = await EconomyDB.get_rank(gid, uid, column) if ranked else None

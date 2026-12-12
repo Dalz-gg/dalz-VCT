@@ -409,7 +409,7 @@ function itemCard(item) {
       el("div", { class: "item-kind" }, icon(KIND_ICON[item.kind]), state.me.kinds[item.kind]),
       el("div", { class: "item-name", text: item.name }),
       el("div", { class: "item-foot" },
-        el("span", { class: "price" }, fmt(item.price), el("small", { text: "DP" })),
+        el("span", { class: "price" }, fmt(item.price), el("small", { text: "FP" })),
         el("span", { class: "state" }, el("span", { class: `dot${item.active ? " on" : ""}` }), item.active ? "販売中" : "停止中"))));
 }
 
@@ -455,7 +455,7 @@ function openItem(item) {
     el("div", { style: "height:18px" }),
     field(item.kind === "title" ? "称号（カードに表示される文字）" : "商品名", name),
     field("説明（任意・80文字まで）", desc),
-    field("価格（DP）", price),
+    field("価格（FP）", price),
     colorInputs ? field("カラー", colorInputs.row) : null,
     el("label", { class: "switch" }, active, "販売中にする"),
     el("div", { style: "height:22px" }),
@@ -545,7 +545,7 @@ function openAddModal() {
     kinds, preview, kindFields,
     field("名前", name),
     field("説明（任意・80文字まで）", desc),
-    field("価格（DP）", price),
+    field("価格（FP）", price),
   ], [el("button", { class: "btn ghost cut", onclick: () => close() }, "キャンセル"), submit]);
   paint();
 
@@ -611,7 +611,7 @@ async function homePage() {
     ...pageHead("OVERVIEW // ホーム", state.data.guild.name),
     el("div", { class: "tiles" },
       tile("users", "メンバー", fmt(s.members), `活動あり ${fmt(s.active)}人`),
-      tile("coin", "財布を作った人", fmt(s.wallets), `流通 ${fmt(s.dp_total)} DP`),
+      tile("coin", "財布を作った人", fmt(s.wallets), `流通 ${fmt(s.dp_total)} FP`),
       tile("chat", "メッセージ", fmt(s.messages)),
       tile("speaker", "VCの合計", `${fmt(s.vc_hours)}時間`),
       tile("trophy", "実績の解除", fmt(s.achievements)),
@@ -634,7 +634,7 @@ async function homePage() {
 // ==========================================
 // メンバー一覧
 // ==========================================
-const SORTS = [["xp", "レベル順"], ["dp", "DP順"], ["messages", "メッセージ順"], ["reactions", "リアクション順"], ["vc_seconds", "VC時間順"], ["achievements", "実績順"], ["joined", "参加が新しい順"]];
+const SORTS = [["xp", "レベル順"], ["dp", "FP順"], ["messages", "メッセージ順"], ["reactions", "リアクション順"], ["vc_seconds", "VC時間順"], ["achievements", "実績順"], ["joined", "参加が新しい順"]];
 
 async function membersPage() {
   const listBox = el("div");
@@ -656,7 +656,7 @@ async function membersPage() {
     listBox.replaceChildren(
       el("div", { class: "mtable" },
         el("div", { class: "mrow head" }, el("span", { text: "#" }), el("span", { text: "メンバー" }), el("span", { text: "レベル" }),
-          el("span", { class: "num", text: "DP" }), el("span", { class: "num hide-sm", text: "メッセージ" }), el("span", { class: "num hide-sm", text: "VC" }),
+          el("span", { class: "num", text: "FP" }), el("span", { class: "num hide-sm", text: "メッセージ" }), el("span", { class: "num hide-sm", text: "VC" }),
           el("span", { class: "num hide-sm", text: "実績" })),
         d.members.length ? d.members.map((m, i) => memberRow(m, d.page * d.page_size + i + 1)) : el("div", { class: "empty", text: "見つかりませんでした。" })),
       pages > 1 ? pager : null);
@@ -711,7 +711,7 @@ async function memberPage() {
       el("div", { class: "grow" }, el("div", { class: "tile-label", text: "レベル" }),
         el("div", { class: "tile-value", text: `Lv.${s.level}` }), bar(s.progress),
         el("div", { class: "tile-sub", text: `${fmt(s.xp_in_level)} / ${fmt(s.xp_needed)} XP（累計 ${fmt(s.xp)} XP）` }))),
-    tile("coin", "DP", s.wallet ? fmt(s.dp) : "—", s.wallet ? null : "財布を作っていません"),
+    tile("coin", "FP", s.wallet ? fmt(s.dp) : "—", s.wallet ? null : "財布を作っていません"),
     tile("chat", "メッセージ", fmt(s.messages)),
     tile("check", "リアクション", fmt(s.reactions)),
     tile("speaker", "VC", vcText(s.vc_seconds)),
@@ -739,9 +739,9 @@ async function memberPage() {
     return [el("div", { class: "timeline" }, d.timeline.map((t) => el("div", { class: `tl-row ${t.type}` },
       icon(ICON[t.type]),
       el("div", { class: "grow" }, el("div", { text: t.text }), el("small", { class: "muted", text: `${fmtTime(t.at)}${t.by ? ` ・ ${t.by}` : ""}` })),
-      t.type === "dp" ? el("div", { class: "amount" }, el("b", { class: t.amount >= 0 ? "plus" : "minus", text: `${t.amount >= 0 ? "+" : ""}${fmt(t.amount)} DP` }),
+      t.type === "dp" ? el("div", { class: "amount" }, el("b", { class: t.amount >= 0 ? "plus" : "minus", text: `${t.amount >= 0 ? "+" : ""}${fmt(t.amount)} FP` }),
         el("small", { class: "muted", text: `残高 ${fmt(t.balance)}` })) : null))),
-      el("p", { class: "muted small", text: "チャット・リアクション・VCで少しずつ増えるDPは省いています。" })];
+      el("p", { class: "muted small", text: "チャット・リアクション・VCで少しずつ増えるFPは省いています。" })];
   }
 
   function achievementsView() {
@@ -760,7 +760,7 @@ async function memberPage() {
             if (!confirm(`「${a.name}」の解除を取り消しますか？受け取った報酬はそのまま残ります。`)) return;
             act(btn, `/achievements/${a.id}`, { method: "DELETE" });
           } else {
-            if (!confirm(`「${a.name}」を解除しますか？報酬（+${a.reward_dp} DP / +${a.reward_xp} XP）も付与されます。`)) return;
+            if (!confirm(`「${a.name}」を解除しますか？報酬（+${a.reward_dp} FP / +${a.reward_xp} XP）も付与されます。`)) return;
             act(btn, "/achievements", { method: "POST", json: { achievement: a.id } });
           }
         };
@@ -789,7 +789,7 @@ async function memberPage() {
       const select = el("select", { class: "input" }, d.giftable.map((i) => el("option", { value: i.id, text: `${state.me.kinds[i.kind]}：${i.name}` })));
       const give = el("button", { class: "btn primary cut" }, icon("gift"), "プレゼント");
       give.onclick = () => act(give, "/items", { method: "POST", json: { item_id: select.value } });
-      out.push(el("div", { class: "give" }, field("アイテムをプレゼント（DPは減りません）", el("div", { class: "row" }, select, el("div", { style: "flex:none" }, give)))));
+      out.push(el("div", { class: "give" }, field("アイテムをプレゼント（FPは減りません）", el("div", { class: "row" }, select, el("div", { style: "flex:none" }, give)))));
     }
     return out;
   }
@@ -849,7 +849,7 @@ async function achievementsPage() {
           bar(a.rate, c.color)),
         el("div", { class: "ach-state" },
           el("b", { text: pct(a.rate) }), el("small", { class: "muted", text: `${fmt(a.count)}人が達成` }),
-          el("small", { class: "muted", text: `+${fmt(a.reward_dp)} DP / +${a.reward_xp} XP${a.reward_title ? ` ・ 称号「${a.reward_title}」` : ""}` }))))))),
+          el("small", { class: "muted", text: `+${fmt(a.reward_dp)} FP / +${a.reward_xp} XP${a.reward_title ? ` ・ 称号「${a.reward_title}」` : ""}` }))))))),
   ];
 }
 

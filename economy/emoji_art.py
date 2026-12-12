@@ -424,6 +424,12 @@ def _dot(color):
     return draw
 
 
+def _points(p):  # FAN Point（FP）のコイン
+    p.dot(0, 0, 1.0)
+    p.d.arc(p.B(-0.8, -0.8, 0.8, 0.8), 0, 360, fill=HOLE, width=max(1, p.w // 2))
+    p.text(0, 0.03, "FP", 0.66)
+
+
 def _eye(p, closed=False):
     xs = [i / 20 - 1 for i in range(41)]
     top = [(x, -0.62 * (1 - x * x) ** 0.9) for x in xs]
@@ -494,6 +500,7 @@ ICONS = {
     "folder": (_folder, YELLOW),
     "trophy": (_badge("ranking"), YELLOW),
     "coin": (_badge("economy"), YELLOW),
+    "points": (_points, RED),
     "levelup": (_badge("level"), PURPLE),
     "flame": (_badge("flame"), "#FF7A45"),
     **{f"medal{n}": (_medal(n, color), color) for n, color in ((1, "#FFC94A"), (2, "#C9D1DC"), (3, "#D08A4E"))},

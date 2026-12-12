@@ -42,10 +42,10 @@ PAGE_SIZE = 50
 VIA = "（Web）"
 DEFAULT_AVATAR = "https://cdn.discordapp.com/embed/avatars/0.png"
 
-# DPの増減の理由（dp_ledger.reason の「:」より前）→ 表示名
+# FPの増減の理由（dp_ledger.reason の「:」より前）→ 表示名
 LEDGER_LABELS = {
     "daily": "デイリー報酬", "wallet_bonus": "財布作成ボーナス", "wallet_delete": "財布の削除",
-    "admin_set": "運営がDPを編集", "admin_reset": "運営がDPをリセット", "admin": "運営がDPを操作", "adjust": "DPの調整",
+    "admin_set": "運営がFPを編集", "admin_reset": "運営がFPをリセット", "admin": "運営がFPを操作", "adjust": "FPの調整",
     "prediction_bet": "予想にベット", "prediction_payout": "予想の払い戻し", "prediction_refund": "予想の返金",
     "activity": "活動", "message": "チャット", "reaction": "リアクション", "vc": "VC",
 }
@@ -815,7 +815,7 @@ class Dashboard:
         people = await self._people(guild, request)
         buf = io.StringIO()
         writer = csv.writer(buf)
-        writer.writerow(["ユーザーID", "表示名", "ユーザー名", "レベル", "XP", "DP", "財布", "メッセージ", "リアクション", "VC(分)", "実績", "参加日"])
+        writer.writerow(["ユーザーID", "表示名", "ユーザー名", "レベル", "XP", "FP", "財布", "メッセージ", "リアクション", "VC(分)", "実績", "参加日"])
         for p in people:
             writer.writerow([p["id"], p["name"], p["username"], p["level"], p["xp"], p["dp"], "あり" if p["wallet"] else "なし",
                              p["messages"], p["reactions"], p["vc_seconds"] // 60, p["achievements"], (p["joined_at"] or "")[:10]])
@@ -861,7 +861,7 @@ class Dashboard:
                 "rate": counts.get(a.id, 0) / total if total else 0, "reward_dp": a.reward_dp, "reward_xp": a.reward_xp,
             })
 
-        # 行動履歴: DPの増減・実績の解除・アイテムの入手・運営の操作を時間順にまとめる
+        # 行動履歴: FPの増減・実績の解除・アイテムの入手・運営の操作を時間順にまとめる
         purchased = {int(r["reason"].split(":")[1]) for r in ledger if r["reason"].startswith("purchase:") and r["reason"].split(":")[1].isdigit()}
         timeline = [{"at": r["created_at"], "type": "dp", "amount": r["amount"], "balance": r["balance"],
                      "text": self.ledger_label(r["reason"], all_items)} for r in ledger]
