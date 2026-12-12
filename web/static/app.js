@@ -1,4 +1,4 @@
-// DALZ GAMES Dashboard
+// VCT FAN JP Dashboard
 // 画面はすべてここで組み立てる。利用者が入力した文字（商品名など）は必ず textContent で入れて、HTMLとして扱わない。
 
 import { composePage } from "./compose.js";
@@ -34,7 +34,9 @@ function el(tag, props = {}, ...children) {
   }
   return node;
 }
-const icon = (key, cls = "ico") => el("img", { class: cls, src: `/icons/${key}.png`, alt: "" });
+// 絵柄の版（/api/me で受け取る）をURLに付けて、絵文字を描き直したあとに古い画像が表示されないようにする
+let iconVersion = "";
+const icon = (key, cls = "ico") => el("img", { class: cls, src: `/icons/${key}.png${iconVersion ? `?v=${iconVersion}` : ""}`, alt: "" });
 const fmt = (n) => Number(n).toLocaleString("ja-JP");
 
 function toast(message, kind = "check") {
@@ -79,7 +81,7 @@ function renderLogin() {
     el("div", { class: "login" },
       el("div", { class: "login-card cut" },
         el("div", { class: "hatch" }, el("i"), el("i"), el("i"), el("i")),
-        el("div", { class: "eyebrow", text: "DALZ GAMES // CONTROL" }),
+        el("div", { class: "eyebrow", text: "VCT FAN JP // CONTROL" }),
         el("h1", { text: "DASHBOARD" }),
         el("p", { text: "BOTの設定やショップを、画面から操作できます。サーバー管理の権限を持つメンバーだけが使えます。" }),
         el("a", { class: "btn primary block cut", href: "/login" }, "Discordでログイン", icon("next")),
@@ -222,7 +224,7 @@ function settingsPage() {
     ...pageHead("SETTINGS // サーバー設定", d.guild.name),
     el("div", { class: "grid" }, introCard(), notifyCard("levelup", "levelup", "レベルアップ通知", "レベルが上がったときのお知らせを送る場所"),
       notifyCard("achievement", "trophy", "実績解除の通知", "実績を解除したときのお知らせを送る場所"),
-      panelCard("command_guide", "command", "コマンド一覧パネル", "タップで実行できるコマンド一覧を、チャンネルの一番下に常に表示します。"),
+      panelCard("command_guide", "command", "コマンド一覧パネル", "種類ごとのボタンを押すと、その人だけに見えるコマンドのリストが出て、押すだけで実行できるパネルです。チャンネルの一番下に常に表示します。"),
       panelCard("wallet_panel", "points", "財布作成パネル", "財布の作成と残高の確認ができるパネルを、チャンネルの一番下に常に表示します。"),
       panelsCard()),
     botSettingsCard(),
@@ -873,6 +875,7 @@ async function start() {
   }
   try {
     state.me = await api("/api/me");
+    iconVersion = state.me.icon_version || "";
   } catch {
     return;  // ログイン画面を表示済み
   }

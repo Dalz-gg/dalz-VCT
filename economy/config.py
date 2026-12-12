@@ -25,7 +25,7 @@ class AppEmoji:
 
 POINT_EMOJI = AppEmoji("points", "FP")    # FAN Point（economy/emoji_art.py の points）
 XP_EMOJI = AppEmoji("levelup", "XP")
-BRAND_NAME = "DALZ GAMES"
+BRAND_NAME = "VCT FAN JP"
 DEFAULT_ACCENT = "#F2F2F2"  # 初期テーマカラーは白（レッド・ゴールドはショップで購入）
 
 # --- 財布 ---

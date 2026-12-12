@@ -296,7 +296,7 @@ class Dashboard:
             if member and member.guild_permissions.manage_guild:
                 guilds.append({"id": str(guild.id), "name": guild.name, "icon": guild.icon.url if guild.icon else None,
                                "admin": member.guild_permissions.administrator})
-        return ok(user=user, guilds=guilds, kinds=config.ITEM_KINDS, brand=config.BRAND_NAME)
+        return ok(user=user, guilds=guilds, kinds=config.ITEM_KINDS, brand=config.BRAND_NAME, icon_version=ICON_VERSION)
 
     async def guild_overview(self, request):
         guild, _ = self.member_of(request)
@@ -417,9 +417,6 @@ class Dashboard:
             raise _http_error(400, "このパネルは置けません。")
         channel = self.channel_of(guild, body.get("channel_id"), (discord.TextChannel,))
         sticky = self.bot.get_cog("StickyCog")
-        guide = self.bot.get_cog("CommandGuideCog")
-        if guide:
-            await guide.command_ids(refresh=True)
         try:
             await sticky.pin(channel, kind)
         except discord.HTTPException as err:
@@ -998,7 +995,7 @@ def render_thumb(kind: str, path: str) -> bytes:
     else:
         image = Image.new("RGB", (480, 256), (20, 23, 29))
         draw = ImageDraw.Draw(image)
-        for text, size, y, fill in (("Aa あア 字", 64, 70, (245, 246, 248)), ("DALZ GAMES 0123", 30, 170, (140, 148, 162))):
+        for text, size, y, fill in (("Aa あア 字", 64, 70, (245, 246, 248)), ("VCT FAN JP 0123", 30, 170, (140, 148, 162))):
             try:
                 font = ImageFont.truetype(path, size)
             except OSError:
