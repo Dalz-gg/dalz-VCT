@@ -12,6 +12,7 @@
 使い方: python portainer/update.py
   環境変数 UPDATE_REPO / UPDATE_BRANCH / APP_DIR / UPDATE_DATA / UPDATE_CHOWN で変えられる
 """
+import errno
 import os
 import shutil
 import sys
@@ -70,7 +71,13 @@ def _replace_dir(src, dst, owner):
     shutil.copytree(src, new)
     _chown_tree(new, owner)
     if os.path.exists(dst):
-        os.rename(dst, old)
+        try:
+            os.rename(dst, old)
+        except OSError as err:
+            # Docker のイメージに入っているフォルダは名前を変えられない（overlayfs の EXDEV）ので、消してから置く
+            if err.errno != errno.EXDEV:
+                raise
+            shutil.rmtree(dst)
     os.rename(new, dst)
     if os.path.exists(old):
         shutil.rmtree(old)
