@@ -2,53 +2,62 @@
 #   PC で動かすときは docker-compose.yml のほう（こちらは使わない）
 #
 # 仕組み
-#   ・BOT_DIR のフォルダ（ファイルブラウザで見えるフォルダ）を、そのまま BOT のフォルダとして使う
-#       .env・data/・tailscale/state/ もこのフォルダに置く。ファイルブラウザで差し替えれば、再起動で反映される
-#   ・起動するたびに GitHub（Dalz-gg/dalz-VCT の main）の最新版へプログラムだけ入れ替える（AUTO_UPDATE=1 のとき）
-#       .env・data/ のデータベースや設定・tailscale/state/ には触らない。ダウンロードできなければ今のファイルのまま起動
-#   ・Python のパッケージは venv ボリュームに入れ、requirements.txt が変わったときだけ入れ直す
+#   ・BOT_SRC_DIR のフォルダ（.env と BOT のコード）からイメージを作る。「Update the stack」のたびに作り直す（pull_policy: build）
+#   ・起動するたびに GitHub（Dalz-gg/dalz-VCT の main）の最新版へコードだけ入れ替える（AUTO_UPDATE=1 のとき。portainer/boot.sh）
+#       → BOT を最新版にしたいときは、Portainer で dalz-bot のコンテナを Restart するだけ
+#       .env とデータフォルダの中身は上書きしない。ダウンロードできなければ今のコードのまま起動
+#   ・データ（データベース・設定・画像）は BOT_DATA_DIR に置く。コンテナを作り直しても消えない
+#   ・外への公開は Tailscale Funnel（https://dalz-dashboard.<tailnet名>.ts.net）。ホストにポートは開けない
+#       Tailscale は userspace モードなので、/dev/net/tun や特別な権限はいらない
 #
 # Portainer の「Environment variables」に入れるもの
-#   BOT_DIR      必須。BOT のフォルダの、サーバー上の絶対パス（例: /srv/files/discord-bot-dalz）
-#   AUTO_UPDATE  任意。0 にすると自動更新しない（既定は 1）
-#   TS_AUTHKEY   任意。tailscale/state/ を持ってこられなかったときだけ（新しいURLになる）
+#   BOT_SRC_DIR   必須。.env と BOT のコードがあるフォルダ（Portainer から見えるパス）
+#   BOT_DATA_DIR  必須。データフォルダの、サーバー上の絶対パス（コンテナの /app/data になる）
+#   TS_AUTHKEY    最初の1回だけ必須。Tailscale の管理画面で作るキー（ログイン状態は ts-state ボリュームに残る）
+#   AUTO_UPDATE   任意。0 にすると自動更新しない（既定は 1）
 #
 # くわしい手順は portainer/README.md
 services:
   tailscale:
-    image: tailscale/tailscale:v1.78.1
+    image: tailscale/tailscale:stable  # v1.78 は TS_SERVE_CONFIG を使うと起動直後に落ちる不具合がある
     hostname: dalz-dashboard  # URL の先頭になる名前
-    restart: unless-stopped
+    restart: always
     environment:
       - TS_AUTHKEY=${TS_AUTHKEY:-}
       - TS_STATE_DIR=/var/lib/tailscale
+      - TS_USERSPACE=true
       - TS_SERVE_CONFIG=/config/serve.json
-      - TS_USERSPACE=false
     volumes:
-      - ${BOT_DIR:?BOT_DIR（BOT のフォルダの絶対パス）を設定してください}/tailscale/state:/var/lib/tailscale
-      - ${BOT_DIR}/tailscale/serve.json:/config/serve.json:ro
-    devices:
-      - /dev/net/tun:/dev/net/tun
-    cap_add:
-      - net_admin
-      - sys_module
+      - ts-state:/var/lib/tailscale
+    configs:
+      - source: serve
+        target: /config/serve.json
 
-  bot:
-    image: python:3.11-slim
-    restart: unless-stopped
-    working_dir: /app
-    command: ["sh", "/app/portainer/start.sh"]
+  dalz-bot:
+    build:
+      context: ${BOT_SRC_DIR:?BOT_SRC_DIR（.env と BOT のコードがあるフォルダ）を設定してください}
+      dockerfile: Dockerfile
+    pull_policy: build  # Update the stack のたびにイメージを作り直す（.env の変更も反映される）
+    # portainer/boot.sh が無い古いコードからイメージを作ったときは、自動更新せずにそのまま起動する
+    command: ["sh", "-c", "if [ -f portainer/boot.sh ]; then exec sh portainer/boot.sh; else exec python main.py; fi"]
+    restart: always
     environment:
-      - PYTHONUTF8=1
       - PYTHONUNBUFFERED=1
+      - PYTHONUTF8=1
       - AUTO_UPDATE=${AUTO_UPDATE:-1}
       - UPDATE_BRANCH=${UPDATE_BRANCH:-main}
     network_mode: service:tailscale  # Tailscale と同じネットワークに入り、Funnel から 127.0.0.1:8080 で届くようにする
     depends_on:
       - tailscale
     volumes:
-      - ${BOT_DIR}:/app   # プログラム・.env・data/ をまとめてこのフォルダから読む
-      - venv:/venv        # Python のパッケージ（作り直しても入れ直さずに済む）
+      - ${BOT_DATA_DIR:?BOT_DATA_DIR（データフォルダの絶対パス）を設定してください}:/app/data
 
 volumes:
-  venv:
+  ts-state:  # Tailscale のログイン状態（作り直しても同じ URL のまま）
+
+configs:
+  serve:  # Funnel の設定（tailscale/serve.json と同じ内容。$$ は Compose の置き換えを避けるため）
+    content: |
+      {"TCP": {"443": {"HTTPS": true}},
+       "Web": {"$${TS_CERT_DOMAIN}:443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:8080"}}}},
+       "AllowFunnel": {"$${TS_CERT_DOMAIN}:443": true}}

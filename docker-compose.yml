@@ -5,7 +5,7 @@
 # 8080番ポートはインターネットに直接開けない
 services:
   tailscale:
-    image: tailscale/tailscale:v1.78.1
+    image: tailscale/tailscale:stable  # v1.78 は TS_SERVE_CONFIG を使うと起動直後に落ちる不具合がある
     hostname: dalz-dashboard  # URL の先頭になる名前
     restart: unless-stopped
     environment:

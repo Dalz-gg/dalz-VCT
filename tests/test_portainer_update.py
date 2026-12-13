@@ -71,3 +71,35 @@ def test_update_keeps_data_and_secrets(tmp_path):
     # 一時ファイルが残らない
     leftovers = [p for p in app.rglob("*") if ".update-" in p.name]
     assert leftovers == []
+
+
+def test_keep_data_only_adds_missing_files(tmp_path):
+    """Portainer（イメージ）で動かすとき：データフォルダの既存ファイルは上書きしない・持ち主も変えない"""
+    app = tmp_path / "app"
+    write(app / "main.py", "old")
+    write(app / "data" / "economy.db", "members")
+    write(app / "data" / "welcome_bg.png", "custom background")
+    write(app / "data" / "images" / "a.png", "edited on server")
+
+    tar = make_tar(tmp_path, {
+        "main.py": "new",
+        "data/welcome_bg.png": "default background",
+        "data/images/a.png": "default image",
+        "data/images/b.png": "new image",
+    })
+    src = update.extract(str(tar), str(tmp_path / "x"))
+
+    calls = []
+    original = os.chown
+    os.chown = lambda *a, **k: calls.append(a)
+    try:
+        update.apply_tree(src, str(app), keep_data=True, chown=False)
+    finally:
+        os.chown = original
+
+    assert read(app / "main.py") == "new"
+    assert read(app / "data" / "economy.db") == "members"
+    assert read(app / "data" / "welcome_bg.png") == "custom background"
+    assert read(app / "data" / "images" / "a.png") == "edited on server"
+    assert read(app / "data" / "images" / "b.png") == "new image"
+    assert calls == []
