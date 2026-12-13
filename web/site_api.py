@@ -106,6 +106,11 @@ def _int(value, name: str) -> int:
         raise SiteError(400, "bad_request", f"{name} は数字で指定してください。")
 
 
+async def _rank_register_url(guild):
+    from economy import settings
+    return await settings.channel_link(guild, "rank_register_channel")
+
+
 class SiteAPI:
     def __init__(self, bot, secret: str = None):
         self.bot = bot
@@ -130,6 +135,8 @@ class SiteAPI:
             web.get("/games/blackjack", self.blackjack),
             web.post("/games/blackjack/start", self.blackjack_start),
             web.post("/games/blackjack/action", self.blackjack_action),
+            web.get("/recruits", self.recruits),
+            web.post("/recruits/join", self.recruit_join),
         ])
         self.app = app
 
@@ -456,6 +463,42 @@ class SiteAPI:
         if key not in self.thumb_cache:
             self.thumb_cache[key] = await asyncio.to_thread(render_thumb, item["kind"], item["asset_path"])
         return web.Response(body=self.thumb_cache[key], content_type="image/png", headers={"Cache-Control": "private, max-age=3600"})
+
+    # ==========================================
+    # ランク募集（cogs/valo.py と同じ募集。サイトから見る・参加する）
+    # ==========================================
+    def _recruit_cog(self):
+        cog = self.bot.get_cog("RankRecruit")
+        if cog is None:
+            raise SiteError(503, "recruit_off", "ランク募集の機能が動いていません。")
+        return cog
+
+    async def recruits(self, request):
+        """募集中の一覧。X-Discord-User（メンバー）があるときだけ名前・アイコン・自分が参加中かを入れる"""
+        guild, member = self._context(request, need_member=False)
+        cog = self._recruit_cog()
+        items = [cog.recruit_json(guild, mid, data, ch, viewer=member) for mid, data, ch in cog.open_recruits(guild)]
+        return _json({"recruits": items, "register_url": await _rank_register_url(guild)})
+
+    async def recruit_join(self, request):
+        body = await self._body(request)
+        guild, member = self._context(request, body)
+        cog = self._recruit_cog()
+        from cogs.valo import RecruitError, lookup_rank
+        msg_id = _int(body.get("recruit_id"), "recruit_id")
+        found = next(((mid, d, ch) for mid, d, ch in cog.open_recruits(guild) if mid == msg_id), None)
+        if not found:
+            raise SiteError(409, "closed", "この募集はすでに終了しています。")
+        try:
+            data = await cog.add_participant(msg_id, member, await lookup_rank(guild, member))
+        except RecruitError as err:
+            if err.code != "already_joined":
+                raise SiteError(409, err.code, str(err), register_url=await _rank_register_url(guild))
+            data = found[1]
+        else:
+            await cog.refresh_message(msg_id)
+        return _json({"ok": True, "vc_url": data.get("vc_link") or None,
+                      "recruit": cog.recruit_json(guild, msg_id, data, found[2], viewer=member)})
 
     async def buy(self, request):
         body = await self._body(request)
