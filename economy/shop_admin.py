@@ -91,6 +91,44 @@ async def seed_starter_items(gid) -> int:
     return added
 
 
+def local_asset_path(path):
+    """保存されているファイルの場所を、このサーバーで読める形にする。
+    Windows で保存した data\\shop\\... や、別のPCの絶対パスでも data/shop/ の下を指すように直す"""
+    if not path:
+        return path
+    p = path.replace("\\", "/")
+    if os.path.exists(p):
+        return os.path.normpath(p)
+    parts = [x for x in p.split("/") if x]
+    if "shop" in parts:
+        rest = parts[len(parts) - parts[::-1].index("shop"):]  # 最後の shop より後ろ
+        if rest:
+            return os.path.join(config.SHOP_ASSET_DIR, *rest)
+    return os.path.normpath(p)
+
+
+async def repair_assets() -> dict:
+    """起動時に商品の画像の場所を直す。スターター背景はファイルが無ければ作り直す"""
+    starters = {name: (a, b, glow) for name, _d, _p, a, b, glow in STARTER_BACKGROUNDS}
+    fixed = regenerated = missing = 0
+    for item in await EconomyDB.asset_items():
+        old = item["asset_path"]
+        new = local_asset_path(old)
+        if not os.path.exists(new) and item["kind"] == "background" and item["name"] in starters:
+            if os.path.dirname(new):
+                os.makedirs(os.path.dirname(new), exist_ok=True)
+            image = await asyncio.to_thread(generate_background, *starters[item["name"]])
+            await asyncio.to_thread(image.save, new, "PNG")
+            regenerated += 1
+        if not os.path.exists(new):
+            missing += 1
+            continue
+        if new != old:
+            await EconomyDB.update_item(item["guild_id"], item["id"], asset_path=new)
+            fixed += 1
+    return {"fixed": fixed, "regenerated": regenerated, "missing": missing}
+
+
 def render_thumb(kind: str, path: str) -> bytes:
     """一覧に出す小さな画像（背景は縮小、フォントは見本の文字）"""
     if kind == "background":

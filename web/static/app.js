@@ -611,6 +611,7 @@ function shopPage() {
 function itemVisual(item) {
   const box = el("div", { class: "visual" });
   if (item.thumb) box.append(el("img", { src: item.thumb, alt: "", loading: "lazy" }));
+  else if (item.missing_file) box.append(el("span", { class: "hex", text: "画像ファイルが見つかりません" }));
   else if (item.kind === "title") box.append(el("span", { class: "pill", text: item.name }));
   else if (item.kind === "color") {
     box.append(el("div", { class: "swatch", style: `background: linear-gradient(135deg, ${safeColor(item.value)}, #0e131c 120%)` }),
