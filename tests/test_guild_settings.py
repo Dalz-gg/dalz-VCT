@@ -117,7 +117,7 @@ def run(tmp_path, body, features=(), bot_manage=True):
     async def main():
         dashboard = Dashboard(bot, ORIGIN, "dummy", 0)
         for uid in (ADMIN, STAFF, NOBODY):
-            dashboard.sessions[f"sid{uid}"] = {"user": {"id": str(uid), "name": "x", "avatar": ""}, "expires": 10 ** 12}
+            dashboard.sessions[dashboard._sid_key(f"sid{uid}")] = {"user": {"id": str(uid), "name": "x", "avatar": ""}, "expires": 10 ** 12}
         async with TestClient(TestServer(dashboard.app)) as client:
             await body(client, guild)
 
