@@ -7,7 +7,7 @@ from dotenv import load_dotenv
 
 load_dotenv()  # .env のトークンなどを読み込む（Cogより先）
 
-from economy import emojis
+from economy import emojis, shop_admin
 
 class MyBot(commands.Bot):
     def __init__(self):
@@ -27,6 +27,14 @@ class MyBot(commands.Bot):
             print("成功: カスタム絵文字を読み込みました")
         except discord.DiscordException as e:
             print(f"失敗: カスタム絵文字の登録に失敗しました（絵文字なしで動きます）\n{e}")
+
+        # ショップの画像の場所を、このサーバーで読める形に直す（別のPCから移したデータ向け）
+        try:
+            r = await shop_admin.repair_assets()
+            if any(r.values()):
+                print(f"ショップ画像: 場所を直した {r['fixed']} 件・作り直した {r['regenerated']} 件・見つからない {r['missing']} 件")
+        except Exception as e:
+            print(f"失敗: ショップ画像の確認中にエラーが発生しました\n{e}")
 
         # cogsディレクトリ内のファイルを走査
         for filename in os.listdir('./cogs'):

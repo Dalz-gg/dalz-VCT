@@ -112,11 +112,12 @@ def ok(data=None, **extra):
 
 
 def item_json(gid, item: dict) -> dict:
-    has_image = item["kind"] in ("background", "font") and item.get("asset_path")
+    has_image = item["kind"] in ("background", "font") and item.get("asset_path") and os.path.exists(item["asset_path"])
     return {
         "id": item["id"], "kind": item["kind"], "name": item["name"], "description": item["description"] or "",
         "price": item["price"], "active": bool(item["active"]), "value": item["value"],
         "thumb": f"/api/guilds/{gid}/items/{item['id']}/thumb.png" if has_image else None,
+        "missing_file": item["kind"] in ("background", "font") and not has_image,
     }
 
 

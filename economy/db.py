@@ -854,6 +854,16 @@ class EconomyDB:
             await db.close()
 
     @staticmethod
+    async def asset_items():
+        """画像・フォントのファイルを持つ商品（全サーバー分）"""
+        db = await EconomyDB._connect()
+        try:
+            async with db.execute("SELECT id, guild_id, kind, name, asset_path FROM shop_items WHERE asset_path IS NOT NULL AND asset_path != ''") as cur:
+                return [dict(r) for r in await cur.fetchall()]
+        finally:
+            await db.close()
+
+    @staticmethod
     async def owned_item_ids(gid, uid) -> set:
         db = await EconomyDB._connect()
         try:
