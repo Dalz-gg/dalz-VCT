@@ -486,8 +486,20 @@ function botSettingsCard() {
     return el("div", { class: "setting-row" },
       el("span", { class: dot }), el("div", { class: "grow" }, el("b", { text: it.label })), select);
   });
+  let extra = null;
+  if (conf.pages[page].title === "ランクロール") {
+    const make = el("button", { class: "btn cut" }, icon("plus"), "ランクロールをまとめて作る");
+    make.onclick = () => busy(make, async () => {
+      const res = await api(`/api/guilds/${state.guildId}/rank-roles`, { method: "POST", json: {} });
+      await loadGuild();
+      return res;
+    });
+    extra = el("div", { class: "actions" }, make,
+      el("span", { class: "muted", text: "アイアン〜レディアントをランクの色で作ります。設定済みのロールはそのまま、同じ名前のロールがあればそれを使います。" }));
+  }
   return el("div", { class: "wide-card" }, card("gear", "BOTの設定", "BOTが使うチャンネル・ロール・カテゴリ・担当者。Discordの /settings と同じ内容です。未設定の機能は動きません。",
     el("div", { class: "field" }, segment),
+    extra,
     el("div", { class: "list" }, rows)));
 }
 
