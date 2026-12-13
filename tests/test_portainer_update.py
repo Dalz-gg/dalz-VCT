@@ -103,3 +103,26 @@ def test_keep_data_only_adds_missing_files(tmp_path):
     assert read(app / "data" / "images" / "a.png") == "edited on server"
     assert read(app / "data" / "images" / "b.png") == "new image"
     assert calls == []
+
+
+def test_replace_dir_when_rename_is_cross_device(tmp_path, monkeypatch):
+    """Docker のイメージのフォルダは rename できない（EXDEV）。そのときも入れ替えられること"""
+    import errno
+
+    app = tmp_path / "app"
+    write(app / "cogs" / "old.py", "old")
+    tar = make_tar(tmp_path, {"main.py": "new", "cogs/new.py": "new"})
+    src = update.extract(str(tar), str(tmp_path / "x"))
+
+    real_rename = os.rename
+
+    def rename(a, b):
+        if str(b).endswith(".update-old"):
+            raise OSError(errno.EXDEV, "Invalid cross-device link")
+        return real_rename(a, b)
+
+    monkeypatch.setattr(update.os, "rename", rename)
+    update.apply_tree(src, str(app), keep_data=True, chown=False)
+
+    assert sorted(os.listdir(app / "cogs")) == ["new.py"]
+    assert [p for p in app.rglob("*") if ".update-" in p.name] == []

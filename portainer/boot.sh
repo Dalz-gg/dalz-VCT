@@ -15,7 +15,13 @@ if [ ! -f "$MARK" ]; then
 fi
 
 if [ "${AUTO_UPDATE:-1}" = "1" ]; then
-  UPDATE_DATA=missing UPDATE_CHOWN=0 python portainer/update.py \
+  # 更新の仕組み（update.py）自体も GitHub の最新版を使う。取れなければ手元のものを使う
+  UPDATER=portainer/update.py
+  if python -c "import sys, urllib.request as u; r = u.urlopen(u.Request(sys.argv[1], headers={'User-Agent': 'dalz-vct-bot-updater'}), timeout=30); open(sys.argv[2], 'wb').write(r.read())" \
+      "https://raw.githubusercontent.com/${UPDATE_REPO:-Dalz-gg/dalz-VCT}/${UPDATE_BRANCH:-main}/portainer/update.py" /tmp/update.py 2>/dev/null; then
+    UPDATER=/tmp/update.py
+  fi
+  UPDATE_DATA=missing UPDATE_CHOWN=0 python "$UPDATER" \
     || echo "[update] 更新できませんでした。今のコードのまま起動します"
 fi
 
