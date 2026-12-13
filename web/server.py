@@ -37,7 +37,8 @@ STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
 DISCORD_API = "https://discord.com/api/v10"
 SESSION_COOKIE = "dz_session"
 STATE_COOKIE = "dz_state"
-SESSION_SECONDS = 7 * 24 * 3600
+SESSION_SECONDS = 30 * 24 * 3600
+SESSIONS_PATH = os.path.join(config.DATA_DIR, "dashboard_sessions.json")  # 再起動してもログインを保つ（Git には入れない）
 NOTIFY_MODES = ("same", "channel", "off")
 PANEL_KINDS = ("command_guide", "wallet_panel")  # 画面から置けるピン止めパネル（wallet_panel は FPの案内パネル。種類名は互換のため。自己紹介は専用の設定から）
 MEMBER_SORTS = ("xp", "dp", "messages", "reactions", "vc_seconds", "achievements", "joined")
@@ -132,7 +133,7 @@ class Dashboard:
         self.port = port
         self.secure = self.base_url.startswith("https://")
         self.origin = "{0.scheme}://{0.netloc}".format(urlparse(self.base_url))
-        self.sessions = {}    # セッションID → {"user": {...}, "expires": 時刻}
+        self.sessions = self._load_sessions()  # セッションIDのハッシュ → {"user": {...}, "expires": 時刻}
         self.icon_cache = {}  # アイコンのPNG
         self.thumb_cache = {} # (商品ID, 更新時刻) → サムネイルのPNG
         self.runner = None
@@ -219,8 +220,34 @@ class Dashboard:
                 raise _http_error(403, "不正なリクエストです。ページを開き直してください。")
         return await handler(request)
 
+    @staticmethod
+    def _sid_key(sid: str) -> str:
+        """保存するのは Cookie の値そのものではなくハッシュ（ファイルを見られてもなりすませない）"""
+        return hashlib.sha256(sid.encode()).hexdigest() if sid else ""
+
+    @staticmethod
+    def _load_sessions() -> dict:
+        try:
+            with open(SESSIONS_PATH, encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            return {}
+        now = time.time()
+        return {k: v for k, v in data.items() if isinstance(v, dict) and v.get("expires", 0) > now and "user" in v}
+
+    def _save_sessions(self):
+        try:
+            os.makedirs(os.path.dirname(SESSIONS_PATH) or ".", exist_ok=True)
+            tmp = SESSIONS_PATH + ".tmp"
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(self.sessions, f, ensure_ascii=False)
+            os.replace(tmp, SESSIONS_PATH)
+        except OSError as e:
+            print(f"[Dashboard] ログイン情報を保存できませんでした: {e}")
+
     def session_user(self, request):
-        session = self.sessions.get(request.cookies.get(SESSION_COOKIE, ""))
+        session = self.sessions.get(self._sid_key(request.cookies.get(SESSION_COOKIE, "")))
         if not session or session["expires"] < time.time():
             return None
         return session["user"]
@@ -298,15 +325,17 @@ class Dashboard:
                   else "https://cdn.discordapp.com/embed/avatars/0.png")
         sid = secrets.token_urlsafe(32)
         self.sessions = {k: v for k, v in self.sessions.items() if v["expires"] > time.time()}  # 期限切れを掃除
-        self.sessions[sid] = {"user": {"id": user["id"], "name": user.get("global_name") or user["username"], "avatar": avatar},
+        self.sessions[self._sid_key(sid)] = {"user": {"id": user["id"], "name": user.get("global_name") or user["username"], "avatar": avatar},
                               "expires": time.time() + SESSION_SECONDS}
+        self._save_sessions()
         response = web.HTTPFound("/")
         self._cookie(response, SESSION_COOKIE, sid, SESSION_SECONDS)
         response.del_cookie(STATE_COOKIE, path="/")
         return response
 
     async def logout(self, request):
-        self.sessions.pop(request.cookies.get(SESSION_COOKIE, ""), None)
+        if self.sessions.pop(self._sid_key(request.cookies.get(SESSION_COOKIE, "")), None):
+            self._save_sessions()
         response = web.HTTPFound("/")
         response.del_cookie(SESSION_COOKIE, path="/")
         return response
