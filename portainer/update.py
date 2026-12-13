@@ -4,10 +4,13 @@
 入れ替え方:
   ・cogs/ economy/ web/ vctfan/ portainer/ tests/ はフォルダごと入れ替える（GitHub で消したファイルも消える）
   ・data/ と tailscale/ は GitHub にあるファイル（画像・serve.json）だけ上書きする
+    UPDATE_DATA=missing のときは data/ に無いファイルだけ足す（サーバーのデータフォルダを上書きしない）
   ・それ以外（main.py・requirements.txt など）は上書きする
-  ・書き込みは一時ファイル → 置き換えの順（動いている start.sh を壊さない）。持ち主はフォルダに合わせる
+  ・書き込みは一時ファイル → 置き換えの順（動いている boot.sh を壊さない）
+  ・持ち主はフォルダに合わせる（UPDATE_CHOWN=0 なら変えない）
 
-使い方: python portainer/update.py   （環境変数 UPDATE_REPO / UPDATE_BRANCH / APP_DIR で変えられる）
+使い方: python portainer/update.py
+  環境変数 UPDATE_REPO / UPDATE_BRANCH / APP_DIR / UPDATE_DATA / UPDATE_CHOWN で変えられる
 """
 import os
 import shutil
@@ -19,6 +22,8 @@ import urllib.request
 REPO = os.environ.get("UPDATE_REPO", "Dalz-gg/dalz-VCT")
 BRANCH = os.environ.get("UPDATE_BRANCH", "main")
 APP_DIR = os.environ.get("APP_DIR", "/app")
+KEEP_DATA = os.environ.get("UPDATE_DATA", "") == "missing"
+CHOWN = os.environ.get("UPDATE_CHOWN", "1") != "0"
 
 REPLACE_DIRS = {"cogs", "economy", "web", "vctfan", "portainer", "tests"}
 NEVER = {".env", ".git", ".venv"}
@@ -31,6 +36,8 @@ def _owner(app_dir):
 
 
 def _chown(path, owner):
+    if owner is None:
+        return
     try:
         os.chown(path, *owner)
     except OSError:
@@ -69,20 +76,23 @@ def _replace_dir(src, dst, owner):
         shutil.rmtree(old)
 
 
-def _merge_dir(src, dst, rel, owner):
-    """GitHub にあるファイルだけ上書きする（ほかのファイルは残す）"""
+def _merge_dir(src, dst, rel, owner, only_missing=False):
+    """GitHub にあるファイルだけ上書きする（ほかのファイルは残す）。only_missing なら無いファイルだけ足す"""
     for root, dirs, files in os.walk(src):
         sub = os.path.relpath(root, src)
         dirs[:] = [d for d in dirs if os.path.normpath(os.path.join(rel, sub, d)) not in NEVER_PATHS]
         for name in files:
             target = os.path.join(dst, sub, name)
+            if only_missing and os.path.exists(target):
+                continue
             _put(os.path.join(root, name), os.path.normpath(target), owner)
             _chown(os.path.dirname(os.path.normpath(target)), owner)
 
 
-def apply_tree(src_root, app_dir):
-    """展開した最新版（src_root）を app_dir に反映する。反映した項目の名前を返す"""
-    owner = _owner(app_dir)
+def apply_tree(src_root, app_dir, keep_data=False, chown=True):
+    """展開した最新版（src_root）を app_dir に反映する。反映した項目の名前を返す
+    keep_data: data/ は無いファイルだけ足す / chown: 持ち主を app_dir に合わせる"""
+    owner = _owner(app_dir) if chown else None
     done = []
     for name in sorted(os.listdir(src_root)):
         if name in NEVER:
@@ -93,7 +103,7 @@ def apply_tree(src_root, app_dir):
             if name in REPLACE_DIRS:
                 _replace_dir(src, dst, owner)
             else:
-                _merge_dir(src, dst, name, owner)
+                _merge_dir(src, dst, name, owner, only_missing=keep_data and name == "data")
         else:
             _put(src, dst, owner)
         done.append(name)
@@ -125,7 +135,7 @@ def main():
         src_root = extract(tar_path, os.path.join(tmp, "src"))
         if not os.path.exists(os.path.join(src_root, "main.py")):
             raise RuntimeError("main.py が見つかりません")
-        done = apply_tree(src_root, APP_DIR)
+        done = apply_tree(src_root, APP_DIR, keep_data=KEEP_DATA, chown=CHOWN)
     print(f"[update] 最新版にしました（{len(done)} 項目）")
 
 
