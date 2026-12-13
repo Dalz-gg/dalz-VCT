@@ -391,8 +391,62 @@ function settingsPage() {
       panelCard("command_guide", "command", "コマンド一覧パネル", "種類ごとのボタンを押すと、その人だけに見えるコマンドのリストが出て、押すだけで実行できるパネルです。チャンネルの一番下に常に表示します。"),
       panelCard("wallet_panel", "points", "FPの案内パネル", "FPの貯め方の説明と、残高を確認できるボタンのパネルを、チャンネルの一番下に常に表示します。"),
       panelsCard()),
+    ...(state.data.vct_notify ? [vctNotifyCard()] : []),
     botSettingsCard(),
   ];
+}
+
+// VCT の自動お知らせ（ニュース・試合開始・試合結果）の投稿先。Discord の /vct notify と同じ設定
+const VCT_NOTIFY = [
+  ["news", "megaphone", "ニュース", "VCT FAN に新しい記事が出たら投稿します（5分ごとに確認）"],
+  ["start", "bell", "試合開始", "試合が始まったら投稿します"],
+  ["result", "trophy", "試合結果", "試合が終わったらスコアを投稿します"],
+];
+
+function vctNotifyCard() {
+  const conf = state.data.vct_notify;
+  const roles = state.data.bot_settings.roles;
+  const roleName = (id) => {
+    const r = roles.find((x) => x.id === id);
+    return r ? `@${r.name}` : "（見つからないロール）";
+  };
+  const rows = VCT_NOTIFY.map(([kind, ico, label, description]) => {
+    const cur = conf[kind];
+    const channel = channelSelect(cur.channel_id, { textOnly: true });
+    channel.firstChild.textContent = "投稿しない";
+    if (cur.channel_id && cur.found === false) {
+      channel.append(el("option", { value: cur.channel_id, selected: true, text: "（見つかりません）" }));
+    }
+    const role = el("select", { class: "input" }, el("option", { value: "", text: "メンションしない" }),
+      roles.map((r) => el("option", { value: r.id, selected: r.id === cur.role_id, text: `@${r.name}` })));
+    const save = el("button", { class: "btn primary cut" }, icon("check"), "保存");
+    save.onclick = () => busy(save, async () => {
+      const res = await api(`/api/guilds/${state.guildId}/vct-notify`, {
+        method: "POST", json: { kind, channel_id: channel.value || null, role_id: channel.value ? role.value || null : null },
+      });
+      await loadGuild();
+      return res;
+    });
+    const buttons = [save];
+    if (kind === "news" && cur.channel_id && cur.found !== false) {
+      const test = el("button", { class: "btn ghost cut", title: "いちばん新しいニュースを1件、いまのチャンネルに送ります" }, icon("megaphone"), "試しに1件送る");
+      test.onclick = () => busy(test, () => api(`/api/guilds/${state.guildId}/vct-notify/test`, { method: "POST" }));
+      buttons.push(test);
+    }
+    const on = cur.channel_id && cur.found !== false;
+    const now = on ? `${channelName(cur.channel_id)} に投稿${cur.role_id ? `・${roleName(cur.role_id)} をメンション` : ""}`
+      : cur.channel_id ? "チャンネルが見つかりません。選び直してください" : "投稿しない";
+    return el("div", { class: "vct-row" },
+      el("div", { class: "vct-head" }, icon(ico, "ico lg"),
+        el("div", { class: "grow" }, el("b", { text: label }), el("small", { text: description }))),
+      el("div", { class: "status" }, el("span", { class: `dot${on ? " on" : cur.channel_id ? " bad" : ""}` }), `現在: ${now}`),
+      el("label", { class: "field" }, el("span", { text: "投稿するチャンネル" }), channel),
+      el("label", { class: "field" }, el("span", { text: "一緒にメンションするロール" }), role),
+      el("div", { class: "actions" }, buttons));
+  });
+  return el("div", { class: "wide-card" }, card("megaphone", "VCT の自動お知らせ",
+    "VCT FAN のニュース・試合開始・試合結果を、決めたチャンネルに自動で投稿します。Discord の /vct notify と同じ設定です。",
+    el("div", { class: "vct-rows" }, rows)));
 }
 
 // /settings と同じ「BOTが使うチャンネル・ロール」の設定。ページごとに切り替えて、選んだらすぐ保存する

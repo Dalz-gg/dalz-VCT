@@ -892,3 +892,12 @@ img.spoiler { filter: blur(18px); }
   .sk { animation: none !important; }
   .tile:hover, .cat-card:hover, .item:hover, .quick:hover, .list-row.clickable:hover { transform: none; }
 }
+
+/* VCT の自動お知らせ */
+.vct-rows { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+.vct-row { display: flex; flex-direction: column; padding: 16px; background: var(--field); border-radius: 6px; }
+.vct-head { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 12px; }
+.vct-head .grow { flex: 1; min-width: 0; }
+.vct-head b { display: block; font-size: 15px; }
+.vct-head small { display: block; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.vct-row .actions { margin-top: auto; padding-top: 4px; justify-content: flex-start; }

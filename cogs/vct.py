@@ -135,12 +135,43 @@ class VCTCog(commands.Cog):
             if not isinstance(channel, (discord.TextChannel, discord.Thread)):
                 continue
             try:
-                await channel.send(
-                    content=f"<@&{role_id}>" if role_id else None, embed=embed,
-                    allowed_mentions=discord.AllowedMentions(roles=True, users=False, everyone=False),
-                )
+                await self._deliver(channel, role_id, embed)
             except discord.HTTPException as err:
                 print(f"[VCT] お知らせを送れませんでした ({kind} → {channel_id}): {err}")
+
+    @staticmethod
+    async def _deliver(channel, role_id: int | None, embed: discord.Embed):
+        await channel.send(
+            content=f"<@&{role_id}>" if role_id else None, embed=embed,
+            allowed_mentions=discord.AllowedMentions(roles=True, users=False, everyone=False),
+        )
+
+    # ------------------------------------------------------------ お知らせの設定（/vct notify とダッシュボードで共通）
+    async def notify_settings(self, guild_id: int) -> dict[str, tuple[int, int | None]]:
+        """種類 → (チャンネルID, メンションするロールID)。設定していない種類は入らない"""
+        async with aiosqlite.connect(DB_PATH) as db:
+            async with db.execute("SELECT kind, channel_id, role_id FROM vct_notify WHERE guild_id = ?", (guild_id,)) as cur:
+                return {k: (c, r) for k, c, r in await cur.fetchall()}
+
+    async def set_notify_target(self, guild_id: int, kind: str, channel_id: int | None, role_id: int | None = None):
+        """お知らせの投稿先を決める。channel_id が None なら止める"""
+        async with aiosqlite.connect(DB_PATH) as db:
+            if channel_id is None:
+                await db.execute("DELETE FROM vct_notify WHERE guild_id = ? AND kind = ?", (guild_id, kind))
+            else:
+                await db.execute("INSERT OR REPLACE INTO vct_notify (guild_id, kind, channel_id, role_id) VALUES (?, ?, ?, ?)",
+                                 (guild_id, kind, channel_id, role_id))
+            await db.commit()
+
+    async def send_latest_news(self, channel, role_id: int | None = None) -> str | None:
+        """いちばん新しいニュースを1件だけ送る（設定の確認用）。送った記事のタイトルを返す。取れなければ None"""
+        items = await client.fetch_news(self.session)
+        if not items:
+            return None
+        n = items[0]
+        image = await client.fetch_og_image(self.session, n["url"]) if n.get("url") else None
+        await self._deliver(channel, role_id, render.news_embed(n, image))
+        return n.get("title") or "ニュース"
 
     # ------------------------------------------------------------ 1分ごと: パネル更新・試合開始/結果のお知らせ
     @tasks.loop(minutes=1)
@@ -268,10 +299,7 @@ class VCTCog(commands.Cog):
     async def slash_notify(self, interaction: discord.Interaction, kind: NotifyKind,
                            channel: discord.TextChannel | None = None, role: discord.Role | None = None):
         target = channel or interaction.channel
-        async with aiosqlite.connect(DB_PATH) as db:
-            await db.execute("INSERT OR REPLACE INTO vct_notify (guild_id, kind, channel_id, role_id) VALUES (?, ?, ?, ?)",
-                             (interaction.guild_id, kind, target.id, role.id if role else None))
-            await db.commit()
+        await self.set_notify_target(interaction.guild_id, kind, target.id, role.id if role else None)
         mention = f"（{role.mention} をメンション）" if role else ""
         await interaction.response.send_message(
             f"{em('check')}{NOTIFY_LABELS[kind]}のお知らせを {target.mention} に投稿します{mention}。", ephemeral=True)
@@ -281,17 +309,13 @@ class VCTCog(commands.Cog):
     @app_commands.default_permissions(manage_guild=True)
     @app_commands.checks.has_permissions(manage_guild=True)
     async def slash_notify_off(self, interaction: discord.Interaction, kind: NotifyKind):
-        async with aiosqlite.connect(DB_PATH) as db:
-            await db.execute("DELETE FROM vct_notify WHERE guild_id = ? AND kind = ?", (interaction.guild_id, kind))
-            await db.commit()
+        await self.set_notify_target(interaction.guild_id, kind, None)
         await interaction.response.send_message(f"{NOTIFY_LABELS[kind]}のお知らせを止めました。", ephemeral=True)
 
     @vct.command(name="notify_list", description="自動のお知らせの設定を表示します")
     @app_commands.default_permissions(manage_guild=True)
     async def slash_notify_list(self, interaction: discord.Interaction):
-        async with aiosqlite.connect(DB_PATH) as db:
-            async with db.execute("SELECT kind, channel_id, role_id FROM vct_notify WHERE guild_id = ?", (interaction.guild_id,)) as cur:
-                rows = {k: (c, r) for k, c, r in await cur.fetchall()}
+        rows = await self.notify_settings(interaction.guild_id)
         lines = []
         for kind, label in NOTIFY_LABELS.items():
             if kind in rows:
