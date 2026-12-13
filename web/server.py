@@ -120,6 +120,9 @@ def item_json(gid, item: dict) -> dict:
     }
 
 
+VCT_NOTIFY_LABELS = {"news": "ニュース", "start": "試合開始", "result": "試合結果"}  # cogs/vct.py の NOTIFY_LABELS と同じ
+
+
 class Dashboard:
     def __init__(self, bot, base_url: str, client_secret: str, port: int):
         self.bot = bot
@@ -144,6 +147,8 @@ class Dashboard:
             web.get("/api/me", self.me),
             web.get("/api/guilds/{gid}", self.guild_overview),
             web.post("/api/guilds/{gid}/notify", self.set_notify),
+            web.post("/api/guilds/{gid}/vct-notify", self.set_vct_notify),
+            web.post("/api/guilds/{gid}/vct-notify/test", self.test_vct_notify),
             web.post("/api/guilds/{gid}/intro", self.set_intro),
             web.post("/api/guilds/{gid}/panels", self.add_panel),
             web.post("/api/guilds/{gid}/bot-settings", self.set_bot_setting),
@@ -361,7 +366,24 @@ class Dashboard:
             intro={"channel_id": str(settings["intro_forum_id"]) if settings["intro_forum_id"] else None},
             panels=panels,
             bot_settings=await self.bot_settings_json(guild),
+            vct_notify=await self.vct_notify_json(guild),
         )
+
+    async def vct_notify_json(self, guild) -> dict | None:
+        """VCT の自動お知らせ（ニュース・試合開始・試合結果）の投稿先。VCT の機能が無いときは None"""
+        cog = self.bot.get_cog("VCTCog")
+        if not cog:
+            return None
+        current = await cog.notify_settings(guild.id)
+        out = {}
+        for kind in VCT_NOTIFY_LABELS:
+            channel_id, role_id = current.get(kind, (None, None))
+            out[kind] = {
+                "channel_id": str(channel_id) if channel_id else None,
+                "role_id": str(role_id) if role_id else None,
+                "found": guild.get_channel(channel_id) is not None if channel_id else None,
+            }
+        return out
 
     async def bot_settings_json(self, guild) -> dict:
         """/settings と同じ項目（ページごと）と、選べる候補"""
@@ -432,6 +454,59 @@ class Dashboard:
         where = {"same": "達成したチャンネル", "off": "通知しない"}.get(mode) or f"#{channel.name}"
         await self.log(guild, member, "設定", f"{label}: {where}")
         return ok(message=f"{label}を「{where}」にしました。")
+
+    def vct_cog(self):
+        cog = self.bot.get_cog("VCTCog")
+        if not cog:
+            raise _http_error(400, "VCT の機能が読み込まれていません。")
+        return cog
+
+    async def set_vct_notify(self, request):
+        """VCT の自動お知らせの投稿先を決める（channel_id が空なら止める）。/vct notify と同じ設定"""
+        guild, member = self.member_of(request)
+        body = await request.json()
+        kind = body.get("kind")
+        if kind not in VCT_NOTIFY_LABELS:
+            raise _http_error(400, "お知らせの種類が正しくありません。")
+        label = VCT_NOTIFY_LABELS[kind]
+        cog = self.vct_cog()
+        if not body.get("channel_id"):
+            await cog.set_notify_target(guild.id, kind, None)
+            await self.log(guild, member, "設定", f"VCT の{label}のお知らせ: 止める")
+            return ok(message=f"{label}のお知らせを止めました。")
+        channel = self.channel_of(guild, body.get("channel_id"), (discord.TextChannel,))
+        perms = channel.permissions_for(guild.me)
+        if not (perms.view_channel and perms.send_messages and perms.embed_links):
+            raise _http_error(400, f"BOTが #{channel.name} に投稿できません。チャンネルの権限で「メッセージを送信」と「埋め込みリンク」を許可してください。")
+        role = None
+        if body.get("role_id"):
+            try:
+                role = guild.get_role(int(body["role_id"]))
+            except (TypeError, ValueError):
+                role = None
+            if role is None:
+                raise _http_error(400, "メンションするロールが見つかりません。選び直してください。")
+        await cog.set_notify_target(guild.id, kind, channel.id, role.id if role else None)
+        mention = f"（@{role.name} をメンション）" if role else ""
+        await self.log(guild, member, "設定", f"VCT の{label}のお知らせ: #{channel.name}{mention}")
+        return ok(message=f"{label}のお知らせを #{channel.name} に投稿します{mention}。")
+
+    async def test_vct_notify(self, request):
+        """設定したニュースのチャンネルに、いちばん新しいニュースを1件送ってみる"""
+        guild, member = self.member_of(request)
+        cog = self.vct_cog()
+        target = (await cog.notify_settings(guild.id)).get("news")
+        channel = guild.get_channel(target[0]) if target else None
+        if not isinstance(channel, discord.TextChannel):
+            raise _http_error(400, "先にニュースのチャンネルを設定して保存してください。")
+        try:
+            title = await cog.send_latest_news(channel, target[1])
+        except discord.HTTPException as err:
+            raise _http_error(400, f"送れませんでした（{err.text or err.status}）。BOTの権限を確認してください。")
+        if title is None:
+            raise _http_error(400, "VCT FAN のニュースを読み込めませんでした。少し時間をおいて試してください。")
+        await self.log(guild, member, "設定", f"VCT のニュースを試しに送信: #{channel.name}")
+        return ok(message=f"#{channel.name} に「{title}」を送りました。")
 
     async def set_intro(self, request):
         guild, member = self.member_of(request)
