@@ -131,3 +131,35 @@ def test_card_images(tmp_path):
         assert res.status == 404
 
     run(tmp_path, body)
+
+
+def test_ranks_in_guild(tmp_path):
+    async def body(client, bot):
+        guild = bot.guild
+        for uid, xp in ((UID, 500), ("100005", 2000)):
+            if not guild.get_member(int(uid)):
+                fake_member(guild, uid, name="ほかの人").guild_permissions = perms()
+            await EconomyDB.grant_xp(GID, uid, xp)
+        status, data = await call(client, "GET", "/api/my/me/ranks")
+        assert status == 200
+        assert data["ranks"]["level"] == {"rank": 2, "of": 2}
+        assert data["ranks"]["accuracy"]["rank"] is None and data["min_picks"] >= 1
+        await features.set_enabled(GID, "economy", False)
+        status, _ = await call(client, "GET", "/api/my/me/ranks")
+        assert status == 403
+
+    run(tmp_path, body)
+
+
+def test_my_page_route(tmp_path):
+    async def body(client, bot):
+        client.session.cookie_jar.clear()
+        res = await client.get("/me", allow_redirects=False)
+        assert res.status == 302 and res.headers["Location"] == "/"  # ログインしていなければログイン画面へ
+        client.session.cookie_jar.update_cookies({SESSION_COOKIE: f"sid{UID}"})
+        res = await client.get("/me", allow_redirects=False)
+        assert res.status == 200 and "/static/me/me.js" in await res.text()
+        res = await client.get("/static/me/site/member.css")
+        assert res.status == 200
+
+    run(tmp_path, body)

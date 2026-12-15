@@ -144,6 +144,7 @@ class Dashboard:
         app = web.Application(middlewares=[self.guard], client_max_size=25 * 1024 * 1024)
         app.add_routes([
             web.get("/", self.index),
+            web.get("/me", self.my_page),
             web.get("/login", self.login),
             web.get("/callback", self.callback),
             web.get("/logout", self.logout),
@@ -311,6 +312,12 @@ class Dashboard:
     # ==========================================
     async def index(self, request):
         return web.FileResponse(os.path.join(STATIC_DIR, "index.html"), headers={"Cache-Control": "no-cache"})
+
+    async def my_page(self, request):
+        """マイページ（サーバー管理の権限が無い人の画面。サイトのマイページと同じ見た目。web/static/me/）"""
+        if not self.session_user(request):
+            raise web.HTTPFound("/")
+        return web.FileResponse(os.path.join(STATIC_DIR, "me", "index.html"), headers={"Cache-Control": "no-cache"})
 
     def _cookie(self, response, name, value, max_age):
         response.set_cookie(name, value, max_age=max_age, httponly=True, secure=self.secure, samesite="Lax", path="/")

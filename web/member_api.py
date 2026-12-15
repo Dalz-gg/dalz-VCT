@@ -11,6 +11,8 @@ import traceback
 from aiohttp import web
 
 from economy import features
+from economy import predictions as P
+from economy.db import EconomyDB
 from web.site_api import SNOWFLAKE, SiteAPI, SiteError, _json
 
 MY_PREFIX = "/api/my"
@@ -19,7 +21,7 @@ MY_PREFIX = "/api/my"
 PATH_FEATURES = (
     ("/shop", "shop"), ("/me/equip", "shop"), ("/me/inventory", "shop"),
     ("/games/blackjack", "blackjack"),
-    ("/me/daily", "economy"), ("/me/history", "economy"), ("/me/bio", "economy"), ("/me/card.png", "economy"),
+    ("/me/daily", "economy"), ("/me/ranks", "economy"), ("/me/history", "economy"), ("/me/bio", "economy"), ("/me/card.png", "economy"),
 )
 
 
@@ -30,6 +32,22 @@ def feature_of_path(path: str) -> str | None:
 class MemberAPI(SiteAPI):
     def __init__(self, bot):
         super().__init__(bot, secret="")
+        self.app.router.add_get("/me/ranks", self.ranks)
+
+    async def ranks(self, request):
+        """サーバーの中での順位（レベル・FP・予想的中率・最高連続的中）。載っていない項目は rank が null"""
+        guild, member = self._context(request)
+        gid, uid = guild.id, member.id
+        stats = await EconomyDB.get_member(gid, uid)
+        out = {}
+        for key, column in (("level", "xp"), ("dp", "dp")):
+            size = await EconomyDB.count_ranked(gid, column)
+            out[key] = {"rank": await EconomyDB.get_rank(gid, uid, column) if stats[column] > 0 else None, "of": size}
+        pstats = await P.prediction_stats(gid)
+        for key, view in (("accuracy", "accuracy"), ("streak", "best_streak")):
+            ranked = [u for u, _ in P.rank(pstats, view) if u.isdigit() and guild.get_member(int(u))]
+            out[key] = {"rank": ranked.index(str(uid)) + 1 if str(uid) in ranked else None, "of": len(ranked)}
+        return _json({"ranks": out, "min_picks": P.MIN_PICKS_FOR_ACCURACY})
 
     @web.middleware
     async def guard(self, request: web.Request, handler):
