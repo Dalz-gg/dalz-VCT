@@ -9,10 +9,11 @@ from economy import achievements as ach_mod
 from economy import features
 from economy import config, settings
 from economy.achievement_render import CategorySummary, Entry, render_board, render_list, render_unlock, run
-from economy.achievements import ACHIEVEMENT_MAP, ACHIEVEMENTS, CATEGORIES, CATEGORY_MAP
+from economy.achievements import ACHIEVEMENT_MAP, ACHIEVEMENTS, CATEGORIES, CATEGORY_MAP, EPIC, HUGE, MANUAL_ACHIEVEMENTS, SMALL
 from economy.db import EconomyDB
 from economy.emojis import e, pe
 from economy.profile import resolve_equipment
+from economy.sticky import sticky_panel
 
 PAGE_SIZE = 6
 JST = datetime.timezone(datetime.timedelta(hours=9))
@@ -220,6 +221,58 @@ class AchievementApproveButton(discord.ui.DynamicItem[discord.ui.Button], templa
 # ==========================================
 # 🏆 Achievement Cog
 # ==========================================
+# ==========================================
+# 実績の案内パネル（FP の案内パネルと同じ作り）
+# ==========================================
+class AchievementPanelView(discord.ui.View):
+    def __init__(self):
+        super().__init__(timeout=None)
+        self.board_button.emoji = pe("trophy")
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return not await features.deny(interaction, "achievements")
+
+    @discord.ui.button(label="自分の達成状況を見る", style=discord.ButtonStyle.secondary, custom_id="achievement_panel:board")
+    async def board_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        cog = interaction.client.get_cog("AchievementCog")
+        if not interaction.guild or not cog:
+            return await interaction.response.send_message(f"{e('cross')}サーバー内でのみ使用できます。", ephemeral=True)
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        await cog.check(interaction.user, None, force=True)
+        view = QuestBoardView(interaction.user, interaction.user, await build_entries(interaction.user))
+        content, file = await view.render()
+        view.message = await interaction.followup.send(content=content, file=file, view=view, ephemeral=True, wait=True)
+
+
+def achievement_panel_embed() -> discord.Embed:
+    p = config.POINT_EMOJI
+    secret = sum(a.secret for a in ACHIEVEMENTS)
+    titles = sum(1 for a in ACHIEVEMENTS if a.reward_title)
+    kinds = " ・ ".join(f"{c.emoji} {c.name}" for c in CATEGORIES)
+    return discord.Embed(
+        description=(
+            f"## {e('trophy')}実績（クエスト）\n"
+            f"サーバーでの活動に応じて **実績** が解除されます。全部で **{len(ACHIEVEMENTS)}個**。\n"
+            "`/achievement` でクエストボード（達成状況とあと少しの実績）を見られます。\n\n"
+            "### 実績の種類\n"
+            f"{kinds}\n\n"
+            f"### {e('gift')}解除の報酬\n"
+            f"- **FP と XP** がもらえます（{SMALL[0]:,}〜{EPIC[0]:,} {p}、難しい実績ほど多い）\n"
+            f"- **称号** がもらえる実績もあります（{titles}個）。プロフィールカードに付けられます\n\n"
+            "### ちょっと特別な実績\n"
+            f"- **シークレット**（{secret}個）… 条件は秘密。ヒントだけ見えます\n"
+            f"- **運営の承認**（{len(MANUAL_ACHIEVEMENTS)}個）… イベントへの参加や画像の投稿を、運営が確認して解除します\n\n"
+            f"-# 特大の報酬（{HUGE[0]:,} {p} 以上）がもらえる実績もあります。いろいろ挑戦してみよう！"
+        ),
+        color=discord.Color.default()
+    )
+
+
+@sticky_panel("achievement_panel", "実績の案内パネル")
+async def build_achievement_panel(bot, channel):
+    return {"embed": achievement_panel_embed(), "view": AchievementPanelView()}
+
+
 class AchievementCog(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
@@ -325,3 +378,4 @@ class AchievementCog(commands.Cog):
 async def setup(bot):
     await bot.add_cog(AchievementCog(bot))
     bot.add_dynamic_items(AchievementApproveButton)
+    bot.add_view(AchievementPanelView())

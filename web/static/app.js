@@ -391,6 +391,8 @@ function settingsPage() {
       notifyCard("achievement", "trophy", "実績解除の通知", "実績を解除したときのお知らせを送る場所"),
       panelCard("command_guide", "command", "コマンド一覧パネル", "種類ごとのボタンを押すと、その人だけに見えるコマンドのリストが出て、押すだけで実行できるパネルです。チャンネルの一番下に常に表示します。"),
       panelCard("wallet_panel", "points", "FPの案内パネル", "FPの貯め方の説明と、残高を確認できるボタンのパネルを、チャンネルの一番下に常に表示します。"),
+      panelCard("level_panel", "levelup", "レベルの案内パネル", "XPの貯め方・レベルの目安・レベルアップ報酬の説明と、自分のレベルを確認できるボタンのパネルを、チャンネルの一番下に常に表示します。"),
+      panelCard("achievement_panel", "trophy", "実績の案内パネル", "実績の種類・報酬・シークレット実績の説明と、自分の達成状況を見られるボタンのパネルを、チャンネルの一番下に常に表示します。"),
       panelsCard()),
     ...(state.data.vct_notify ? [vctNotifyCard()] : []),
     botSettingsCard(),
@@ -642,7 +644,7 @@ function panelsCard() {
         return res;
       });
     };
-    return el("div", { class: "list-row" }, icon({ intro_panel: "intro", wallet_panel: "points" }[p.kind] || "command"),
+    return el("div", { class: "list-row" }, icon({ intro_panel: "intro", wallet_panel: "points", level_panel: "levelup", achievement_panel: "trophy" }[p.kind] || "command"),
       el("div", { class: "grow" }, el("b", { text: p.label }), el("small", { text: channelName(p.channel_id) })), remove);
   });
   return card("list", "ピン止め中のパネル", "新しいメッセージが来るたびに一番下へ送り直しているパネルです。",
