@@ -3,19 +3,23 @@
 ルール・ゲームの保存・FPの記録は economy/blackjack.py（ファンサイトのブラックジャックと共通）。
 サイトで始めたゲームも、/blackjack を実行すると続きから遊べる。
 """
+import asyncio
+
 import discord
 from discord import app_commands, ui
 from discord.ext import commands, tasks
 
 from economy import reply
-from economy.blackjack import MAX_BET, MIN_BET, STALE_MINUTES, Blackjack, BlackjackError, card_text
-from economy.emojis import e, set_emojis
+from economy.blackjack import MAX_BET, MIN_BET, STALE_MINUTES, Blackjack, BlackjackError, card_text, score
+from economy.emojis import e, pe, set_emojis
 
 COLOR_PLAYING = 0x1F2731
 COLOR_WIN = 0xFF4655
 COLOR_PUSH = 0xECE8E1
 COLOR_LOSE = 0x59645E
 RESULT_TEXT = {"win": "勝ち", "lose": "負け", "push": "引き分け", "blackjack": "ブラックジャック！"}
+DEAL_DELAY = 0.45    # 配るときの1枚ごとの間（秒）
+DEALER_DELAY = 0.9   # ディーラーがめくる・引くときの間（秒）
 
 HELP_TEXT = (
     "## ブラックジャックの遊び方\n"
@@ -39,23 +43,58 @@ HELP_TEXT = (
 )
 
 
-def game_embed(game: dict, balance: int, note: str = "") -> discord.Embed:
+def card_emoji(card: str | None) -> str | None:
+    """カードの絵文字（伏せたカードは裏）。登録できていなければ None"""
+    emoji = pe(f"card_{card}" if card else "card_back")
+    return str(emoji) if emoji else None
+
+
+def cards_lines(cards: list) -> list[str]:
+    """カードの絵文字（大きく）と、その下に文字（`A♠` など）"""
+    emojis = [card_emoji(c) for c in cards]
+    lines = ["## " + " ".join(emojis)] if cards and all(emojis) else []
+    lines.append(" ".join(card_text(c) for c in cards) if cards else "-# 配っています…")
+    return lines
+
+
+def shown_score(cards: list) -> str:
+    """見えているカードの合計（伏せたカードがあれば「+ ?」）"""
+    if not any(cards):
+        return "…"
+    total = score([c for c in cards if c])[0]
+    return f"{total} + ?" if None in cards else str(total)
+
+
+def game_embed(game: dict, balance: int, note: str = "", *, dealer: list | None = None,
+               hands: list | None = None, phase: str | None = None) -> discord.Embed:
+    """ゲームの画面。dealer / hands を渡すと、配っている途中・ディーラーが引いている途中の見え方にする（phase: deal / dealer）"""
     fp = e("points") or ""
+    finished = game["status"] == "finished" and phase is None
     lines = []
     if note:
         lines += [note, ""]
     d = game["dealer"]
-    d_score = f"{d['score']}" + ("（ブラックジャック）" if d["blackjack"] else "") if game["status"] == "finished" else f"{d['score']} + ?"
-    lines += [f"### ディーラー　{d_score}", " ".join(card_text(c) for c in d["cards"]), ""]
+    d_cards = d["cards"] if dealer is None else dealer
+    if phase:
+        d_score = shown_score(d_cards)
+    elif finished:
+        d_score = f"{d['score']}" + ("（ブラックジャック）" if d["blackjack"] else "")
+    else:
+        d_score = f"{d['score']} + ?"
+    lines += [f"### ディーラー　{d_score}", *cards_lines(d_cards), ""]
     split = len(game["hands"]) > 1
     for i, h in enumerate(game["hands"]):
+        cards = h["cards"] if hands is None else hands[i]
         name = f"ハンド{i + 1}" if split else "あなた"
-        mark = "▶ " if game["active"] == i and split else ""
-        score = "バースト" if h["status"] == "bust" else ("ブラックジャック" if h["status"] == "blackjack" else str(h["score"]))
+        mark = "▶ " if game["active"] == i and split and not phase else ""
+        if phase == "deal":
+            hand_score = shown_score(cards)
+        else:
+            hand_score = "バースト" if h["status"] == "bust" else ("ブラックジャック" if h["status"] == "blackjack" else str(h["score"]))
         extra = "（ダブル）" if h["doubled"] else ""
-        result = f"　**{RESULT_TEXT[h['result']]}**" if h["result"] and split else ""
-        lines += [f"### {mark}{name}　{score}", f"{' '.join(card_text(c) for c in h['cards'])}　BET {h['bet']:,} FP{extra}{result}", ""]
-    if game["status"] == "finished":
+        result = f"　**{RESULT_TEXT[h['result']]}**" if h["result"] and split and finished else ""
+        lines += [f"### {mark}{name}　{hand_score}", *cards_lines(cards), f"-# BET {h['bet']:,} FP{extra}{result}", ""]
+    if finished:
         r = game["result"]
         net = r["net"]
         overall = "勝ち" if net > 0 else "負け" if net < 0 else "引き分け"
@@ -68,8 +107,52 @@ def game_embed(game: dict, balance: int, note: str = "") -> discord.Embed:
         color = COLOR_PLAYING
     embed = discord.Embed(description="\n".join(lines).strip(), color=color)
     embed.set_author(name="ブラックジャック")
-    embed.set_footer(text=f"手元 {balance:,} FP" + ("" if game["status"] == "finished" else f"・{STALE_MINUTES}分操作しないと自動でスタンド"))
+    if phase == "deal":
+        footer = "カードを配っています…"
+    elif phase == "dealer":
+        footer = "ディーラーの番です…"
+    else:
+        footer = f"手元 {balance:,} FP" + ("" if finished else f"・{STALE_MINUTES}分操作しないと自動でスタンド")
+    embed.set_footer(text=footer)
     return embed
+
+
+def deal_frames(game: dict) -> list[dict]:
+    """配るところ（あなた → ディーラー → あなた → ディーラー（伏せる））の途中の見え方"""
+    p = game["hands"][0]["cards"]
+    d = game["dealer"]["cards"]
+    up = d[0]
+    return [
+        {"hands": [p[:1]], "dealer": []},
+        {"hands": [p[:1]], "dealer": [up]},
+        {"hands": [p[:2]], "dealer": [up]},
+        {"hands": [p[:2]], "dealer": [up, None]},
+    ]
+
+
+def dealer_frames(game: dict) -> list[dict]:
+    """勝負がついたとき、ディーラーが伏せたカードをめくり、1枚ずつ引くところ"""
+    cards = game["dealer"]["cards"]
+    return [{"dealer": cards[:n]} for n in range(2, len(cards))] + ([{"dealer": cards}] if len(cards) >= 2 else [])
+
+
+async def animate(interaction: discord.Interaction, game: dict, balance: int, frames: list[dict], phase: str,
+                  delay: float, view: ui.View | None = None, first: bool = False, note: str = ""):
+    """同じメッセージを1コマずつ書き直す。first=True なら最初の1コマは interaction の返事として出す"""
+    for i, frame in enumerate(frames):
+        embed = game_embed(game, balance, note, phase=phase, **frame)
+        if first and i == 0:
+            await interaction.response.edit_message(embed=embed, view=view)
+        else:
+            await asyncio.sleep(delay)
+            await interaction.edit_original_response(embed=embed, view=view)
+
+
+def locked(view: ui.View) -> ui.View:
+    """押せないようにした View（コマを送っている間に押されないように）"""
+    for item in view.children:
+        item.disabled = True
+    return view
 
 
 class BlackjackView(ui.View):
@@ -120,7 +203,17 @@ class BlackjackView(ui.View):
         view = BlackjackView(self.owner_id, game, balance)
         view.message = self.message
         self.stop()
-        await interaction.response.edit_message(embed=game_embed(game, balance), view=view)
+        if game["status"] == "finished":
+            # ディーラーの番を1コマずつ見せてから結果を出す
+            hold = locked(BlackjackView(self.owner_id, self.game, self.balance))
+            try:
+                await animate(interaction, game, balance, dealer_frames(game), "dealer", DEALER_DELAY, hold, first=True)
+                await asyncio.sleep(DEALER_DELAY)
+                await interaction.edit_original_response(embed=game_embed(game, balance), view=view)
+            except discord.HTTPException:
+                pass
+        else:
+            await interaction.response.edit_message(embed=game_embed(game, balance), view=view)
         if game["status"] == "finished":
             interaction.client.dispatch("economy_activity", interaction.user, interaction.channel, True)
 
@@ -159,7 +252,7 @@ class BetModal(ui.Modal, title="ベットするFP"):
         raw = self.amount.value.replace(",", "").strip()
         if not raw.isdigit():
             return await reply.error(interaction, "数字で入力してください。")
-        await start_game(interaction, int(raw))
+        await start_game(interaction, int(raw), edit=interaction.message is not None)
 
 
 class BetView(ui.View):
@@ -217,12 +310,28 @@ async def start_game(interaction: discord.Interaction, bet: int | None, edit: bo
             return await reply.error(interaction, msg)
         _, balance = await Blackjack.current(gid, uid)
     view = BlackjackView(uid, game, balance)
-    if edit:
-        await interaction.response.edit_message(embed=game_embed(game, balance, note), view=view)
-        view.message = interaction.message
+    if note:  # 続きから: そのまま出す
+        if edit:
+            await interaction.response.edit_message(embed=game_embed(game, balance, note), view=view)
+        else:
+            await interaction.response.send_message(embed=game_embed(game, balance, note), view=view)
     else:
-        await interaction.response.send_message(embed=game_embed(game, balance, note), view=view)
-        view.message = await interaction.original_response()
+        # 1枚ずつ配る（同じメッセージを書き直す）
+        frames = deal_frames(game)
+        first = game_embed(game, balance, phase="deal", **frames[0])
+        if edit:
+            await interaction.response.edit_message(embed=first, view=None)
+        else:
+            await interaction.response.send_message(embed=first)
+        try:
+            await animate(interaction, game, balance, frames[1:], "deal", DEAL_DELAY)
+            if game["status"] == "finished":  # 配った時点でブラックジャック
+                await animate(interaction, game, balance, dealer_frames(game), "dealer", DEALER_DELAY)
+            await asyncio.sleep(DEAL_DELAY)
+            await interaction.edit_original_response(embed=game_embed(game, balance), view=view)
+        except discord.HTTPException:
+            pass
+    view.message = interaction.message if edit else await interaction.original_response()
     if game["status"] == "finished":
         interaction.client.dispatch("economy_activity", interaction.user, interaction.channel, True)
 
