@@ -15,7 +15,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
-from economy import config, predictions as P, reply, settings
+from economy import config, features, predictions as P, reply, settings
 from economy.db import EconomyDB
 from economy.emojis import e, pe
 from vctfan import client
@@ -171,6 +171,9 @@ class PredictButton(discord.ui.DynamicItem[discord.ui.Button], template=r"predic
     @classmethod
     async def from_custom_id(cls, interaction, item, match):
         return cls(int(match["pid"]), match["action"])
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return not await features.deny(interaction, "predict")
 
     async def callback(self, interaction: discord.Interaction):
         cog = interaction.client.get_cog("PredictCog")
@@ -353,6 +356,8 @@ class PredictCog(commands.Cog):
         """予想の投稿先が設定されているサーバー → チャンネル"""
         out = {}
         for guild in self.bot.guilds:
+            if not await features.is_on(guild.id, "predict"):
+                continue
             channel = await settings.channel(guild, "prediction_channel")
             if isinstance(channel, (discord.TextChannel, discord.Thread)):
                 out[guild.id] = channel

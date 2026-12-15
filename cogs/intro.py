@@ -6,6 +6,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
+from economy import features
 from economy.db import INTRO_FIELDS, EconomyDB
 from economy.emojis import e, pe, set_emojis
 from economy.profile import build_intro_card
@@ -90,6 +91,9 @@ class IntroPanelView(discord.ui.View):
         self.write.emoji = pe("edit")
         self.refresh.emoji = pe("refresh")
 
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return not await features.deny(interaction, "intro")
+
     @discord.ui.button(label="自己紹介を書く", style=discord.ButtonStyle.primary, custom_id="intro:write")
     async def write(self, interaction: discord.Interaction, button: discord.ui.Button):
         await open_form(interaction)
@@ -131,6 +135,9 @@ class IntroPostButton(discord.ui.DynamicItem[discord.ui.Button], template=r"intr
     @classmethod
     async def from_custom_id(cls, interaction, item, match):
         return cls(match["action"], int(match["uid"]))
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return not await features.deny(interaction, "intro")
 
     async def callback(self, interaction: discord.Interaction):
         if self.action == "edit":

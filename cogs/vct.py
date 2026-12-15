@@ -14,7 +14,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
-from economy import config, reply
+from economy import config, features, reply
 from economy.emojis import e as em, set_emojis
 from vctfan import client, render
 
@@ -35,6 +35,9 @@ class VCTPanelView(discord.ui.View):
         super().__init__(timeout=None)
         set_emojis(self, btn_refresh="refresh", btn_results="chart")
         self.cog = cog
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return not await features.deny(interaction, "vct")
 
     @discord.ui.button(label="今すぐ更新", style=discord.ButtonStyle.primary, custom_id="vct_btn_refresh")
     async def btn_refresh(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -126,7 +129,8 @@ class VCTCog(commands.Cog):
     async def _targets(self, kind: str) -> list[tuple[int, int, int | None]]:
         async with aiosqlite.connect(DB_PATH) as db:
             async with db.execute("SELECT guild_id, channel_id, role_id FROM vct_notify WHERE kind = ?", (kind,)) as cur:
-                return list(await cur.fetchall())
+                rows = list(await cur.fetchall())
+        return [r for r in rows if await features.is_on(r[0], "vct")]
 
     async def _send(self, kind: str, embed: discord.Embed):
         for _guild_id, channel_id, role_id in await self._targets(kind):

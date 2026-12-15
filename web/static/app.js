@@ -385,8 +385,9 @@ function card(iconKey, title, description, ...body) {
 function settingsPage() {
   const d = state.data;
   return [
-    ...pageHead("SETTINGS // BOT設定", "BOT設定", el("div", { class: "muted", text: `${d.guild.name} ・ 通知・パネル・BOTが使うチャンネルとロール` })),
-    el("div", { class: "grid" }, introCard(), notifyCard("levelup", "levelup", "レベルアップ通知", "レベルが上がったときのお知らせを送る場所"),
+    ...pageHead("SETTINGS // BOT設定", "BOT設定", el("div", { class: "muted", text: `${d.guild.name} ・ 機能・見た目・通知・パネル・BOTが使うチャンネルとロール` })),
+    featuresCard(),
+    el("div", { class: "grid wide-card" }, botProfileCard(), introCard(), notifyCard("levelup", "levelup", "レベルアップ通知", "レベルが上がったときのお知らせを送る場所"),
       notifyCard("achievement", "trophy", "実績解除の通知", "実績を解除したときのお知らせを送る場所"),
       panelCard("command_guide", "command", "コマンド一覧パネル", "種類ごとのボタンを押すと、その人だけに見えるコマンドのリストが出て、押すだけで実行できるパネルです。チャンネルの一番下に常に表示します。"),
       panelCard("wallet_panel", "points", "FPの案内パネル", "FPの貯め方の説明と、残高を確認できるボタンのパネルを、チャンネルの一番下に常に表示します。"),
@@ -394,6 +395,71 @@ function settingsPage() {
     ...(state.data.vct_notify ? [vctNotifyCard()] : []),
     botSettingsCard(),
   ];
+}
+
+const isAdmin = () => !!state.me.guilds.find((g) => g.id === state.guildId)?.admin;
+
+// 機能の ON/OFF（このサーバーだけ）。切り替えたらすぐ保存する
+function featuresCard() {
+  const rows = state.data.features.map((f) => {
+    const input = el("input", { type: "checkbox", checked: f.enabled, "aria-label": `${f.label}を使う` });
+    input.onchange = () => busy(input, async () => {
+      try {
+        const res = await api(`/api/guilds/${state.guildId}/features`, { method: "POST", json: { key: f.key, enabled: input.checked } });
+        state.data.features = res.features;
+        return res;
+      } finally {
+        renderPage();
+      }
+    });
+    const note = f.enabled && f.blocked_by.length ? `「${f.blocked_by.join("・")}」が OFF なので使えません`
+      : f.requires.length ? `※「${f.requires.join("・")}」も ON のときに使えます` : "";
+    const on = f.enabled && !f.blocked_by.length;
+    return el("div", { class: "list-row" }, icon(f.icon),
+      el("div", { class: "grow" }, el("b", { text: f.label }), el("small", { text: f.desc }),
+        note ? el("small", { class: `feature-note${on ? "" : " warn"}`, text: note }) : null),
+      el("label", { class: "switch" }, input));
+  });
+  return card("gear", "機能の ON/OFF", "このサーバーで使う機能を選びます。OFF にすると、コマンドは「このサーバーでは使えません」と本人だけに返し、自動の処理やパネルのボタンも止まります。",
+    el("div", { class: "list feature-list" }, rows),
+    el("p", { class: "hint", text: "ここにない機能（募集・VC通知・ウェルカムなど）は、設定やパネルを置くまで動きません。" }));
+}
+
+// このサーバーでのBOTの名前とアイコン（ほかのサーバーには影響しない）
+function botProfileCard() {
+  const p = state.data.bot_profile;
+  const url = `/api/guilds/${state.guildId}/bot-profile`;
+  const done = (res) => { state.data.bot_profile = res.bot_profile; renderPage(); return res; };
+
+  const file = el("input", { type: "file", accept: "image/png,image/jpeg,image/gif", class: "hidden" });
+  const change = el("button", { class: "btn ghost cut sm", type: "button" }, icon("image"), "画像を選ぶ");
+  const reset = p.custom_avatar ? el("button", { class: "btn ghost cut sm", type: "button" }, icon("reset"), "元に戻す") : null;
+  change.onclick = () => file.click();
+  file.onchange = () => {
+    if (!file.files[0]) return;
+    const form = new FormData();
+    form.append("file", file.files[0]);
+    file.value = "";
+    busy(change, async () => done(await api(`${url}/avatar`, { method: "POST", body: form })));
+  };
+  if (reset) reset.onclick = () => {
+    if (!confirm("このサーバーでのBOTのアイコンを元に戻しますか？")) return;
+    const form = new FormData();
+    form.append("remove", "1");
+    busy(reset, async () => done(await api(`${url}/avatar`, { method: "POST", body: form })));
+  };
+
+  const nick = el("input", { class: "input", value: p.nick, maxlength: 32, placeholder: p.default_name });
+  const save = el("button", { class: "btn primary cut" }, icon("check"), "保存");
+  save.onclick = () => busy(save, async () => done(await api(url, { method: "PATCH", json: { nick: nick.value } })));
+
+  return card("eye", "このサーバーでのBOTの見た目", "名前とアイコンを、このサーバーだけ変えます。ほかのサーバーの表示は変わりません。",
+    el("div", { class: "img-control" }, el("img", { class: "g-icon cut", src: p.avatar, alt: "BOTのアイコン" }),
+      el("div", { class: "grow" }, el("b", { text: p.name }),
+        el("small", { class: "muted", text: p.custom_avatar ? "このサーバー専用のアイコンを使っています" : "元のアイコンを使っています（PNG・JPEG・GIF、10MBまで）" }),
+        el("div", { class: "row-btns" }, change, reset)), file),
+    field("名前（32文字まで・空にすると元の名前）", nick, p.can_nick ? null : "BOTに「ニックネームの変更」の権限がないと変えられません。"),
+    el("div", { class: "actions" }, save));
 }
 
 // VCT の自動お知らせ（ニュース・試合開始・試合結果）の投稿先
@@ -949,7 +1015,7 @@ async function membersPage() {
           el("span", { class: "num", text: "FP" }), el("span", { class: "num hide-sm", text: "メッセージ" }), el("span", { class: "num hide-sm", text: "VC" }),
           el("span", { class: "num hide-sm", text: "実績" })),
         d.members.length ? d.members.map((m, i) => memberRow(m, d.page * d.page_size + i + 1)) : el("div", { class: "empty", text: "見つかりませんでした。" })),
-      pages > 1 ? pager : null);
+      ...(pages > 1 ? [pager] : []));
   }
 
   let timer = null;
@@ -958,11 +1024,89 @@ async function membersPage() {
   const sort = el("select", { class: "input", onchange: (e) => { state.memberSort = e.target.value; state.memberPage = 0; load().catch((err) => toast(err.message, "cross")); } },
     SORTS.map(([k, label]) => el("option", { value: k, selected: k === state.memberSort, text: label })));
   await load();
+  const admin = isAdmin() ? [
+    el("button", { class: "btn ghost cut", onclick: () => openPointsSheet() }, icon("points"), "FP・XPをまとめて操作"),
+    el("button", { class: "btn ghost cut", onclick: () => openResetSheet() }, icon("reset"), "全員のデータをリセット"),
+  ] : [];
   return [
-    ...pageHead("MEMBERS // メンバー", "メンバー", counter, csv),
+    ...pageHead("MEMBERS // メンバー", "メンバー", counter, csv, ...admin),
     el("div", { class: "toolbar" }, el("div", { class: "search-wrap" }, icon("users"), search), el("div", { class: "sort-wrap" }, sort)),
     listBox,
   ];
+}
+
+// FP・XP の付与・没収・設定。target: { kind: "member", id, name } を渡すと、その人だけに固定する
+function pointsForm(fixed) {
+  const kind = el("select", { class: "input" }, el("option", { value: "fp", text: "FP" }), el("option", { value: "xp", text: "XP" }));
+  const mode = el("select", { class: "input" });
+  const paintModes = () => {
+    const keep = mode.value;
+    const modes = [["add", "付与する（増やす）"], ["remove", "没収する（減らす）"]];
+    if (kind.value === "fp") modes.push(["set", "この値にする（上書き）"]);
+    mode.replaceChildren(...modes.map(([k, label]) => el("option", { value: k, selected: k === keep, text: label })));
+  };
+  kind.onchange = paintModes;
+  paintModes();
+  const amount = el("input", { class: "input", type: "number", min: 0, placeholder: "例: 500" });
+  let target = null, role = null, roleField = null;
+  if (!fixed) {
+    role = el("select", { class: "input" }, el("option", { value: "", text: "ロールを選ぶ" }),
+      state.data.bot_settings.roles.map((r) => el("option", { value: r.id, text: `@${r.name}` })));
+    roleField = field("ロール", role);
+    target = el("select", { class: "input" }, el("option", { value: "role", text: "ロールを持っている人" }), el("option", { value: "all", text: "サーバーの全員（BOTを除く）" }));
+    target.onchange = () => roleField.classList.toggle("hidden", target.value !== "role");
+  }
+  const body = () => {
+    const t = fixed ? "member" : target.value;
+    if (t === "role" && !role.value) throw new Error("ロールを選んでください。");
+    if (amount.value === "") throw new Error("数を入力してください。");
+    return { kind: kind.value, mode: mode.value, amount: amount.value, target: t, target_id: fixed ? fixed.id : role.value || null };
+  };
+  const describe = (b) => {
+    const who = fixed ? fixed.name : b.target === "all" ? "サーバーの全員" : `@${state.data.bot_settings.roles.find((r) => r.id === b.target_id)?.name} の人`;
+    const verb = { add: "付与", remove: "没収", set: "に設定" }[b.mode];
+    return `${who}の ${b.kind.toUpperCase()} を ${fmt(b.amount)} ${verb}します。よろしいですか？`;
+  };
+  const send = (button, after) => busy(button, async () => {
+    const b = body();
+    if (!confirm(describe(b))) return null;
+    const res = await api(`/api/guilds/${state.guildId}/points`, { method: "POST", json: b });
+    if (after) await after();
+    return res;
+  });
+  const nodes = [
+    ...(fixed ? [] : [field("対象", target), roleField]),
+    field("種類", kind), field("操作", mode), field("数", amount, "XP を増やしてレベルが上がると、レベルアップ報酬の FP も入ります。"),
+  ];
+  return { nodes, send };
+}
+
+function openPointsSheet() {
+  const form = pointsForm(null);
+  const run = el("button", { class: "btn primary cut" }, icon("check"), "実行");
+  const close = sheet("drawer", "points", "FP・XPをまとめて操作", form.nodes,
+    [el("button", { class: "btn ghost cut", onclick: () => close() }, "閉じる"), run]);
+  run.onclick = () => form.send(run, async () => { close(); await renderPage(); });
+}
+
+function openResetSheet() {
+  const part = el("select", { class: "input" }, state.data.resets.map((r) => el("option", { value: r.key, text: r.label })));
+  const confirmText = el("input", { class: "input", placeholder: "リセット" });
+  const run = el("button", { class: "btn danger cut" }, icon("reset"), "リセットする");
+  const close = sheet("drawer", "reset", "サーバー全員のデータをリセット", [
+    el("div", { class: "notice" }, icon("alert"), el("p", { text: "サーバーの全員のデータを、選んだ項目だけ消します。元に戻せません。" })),
+    field("リセットする項目", part, "実績をリセットしても、受け取り済みの報酬（FP・XP・称号）はそのまま残ります。"),
+    field("確認のため「リセット」と入力", confirmText),
+  ], [el("button", { class: "btn ghost cut", onclick: () => close() }, "閉じる"), run]);
+  run.onclick = () => busy(run, async () => {
+    const label = state.data.resets.find((r) => r.key === part.value).label;
+    if (confirmText.value.trim() !== "リセット") throw new Error("確認のため「リセット」と入力してください。");
+    if (!confirm(`サーバー全員の「${label}」をリセットします。本当によろしいですか？`)) return null;
+    const res = await api(`/api/guilds/${state.guildId}/reset-server`, { method: "POST", json: { part: part.value, confirm: confirmText.value } });
+    close();
+    await renderPage();
+    return res;
+  });
 }
 
 function memberRow(m, rank) {
@@ -1124,7 +1268,11 @@ async function memberPage() {
       if (!confirm(`${m.name} の「${label}」をリセットします。元に戻せません。よろしいですか？`)) return;
       act(reset, "/reset", { method: "POST", json: { part: partSel.value } });
     };
+    const points = pointsForm({ id: m.id, name: m.name });
+    const give = el("button", { class: "btn primary cut" }, icon("points"), "実行");
+    give.onclick = () => points.send(give, reload);
     return [el("div", { class: "grid" },
+      panel("points", "FP・XPを増やす・減らす", ...points.nodes, el("div", { class: "actions" }, give)),
       panel("edit", "値を編集", field("項目", fieldSel), field("新しい値", value, "レベルを変えると、そのレベルの最初のXPになります。レベルアップ報酬は出ません。"),
         el("div", { class: "actions" }, save)),
       panel("reset", "リセット", field("リセットする項目", partSel, "実績をリセットしても、受け取り済みの報酬はそのまま残ります。"),

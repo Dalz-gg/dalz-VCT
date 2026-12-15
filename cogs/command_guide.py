@@ -9,6 +9,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
+from economy import features
 from economy.emojis import e, pe
 from economy.sticky import sticky_panel
 
@@ -111,6 +112,8 @@ class CommandGuideCog(commands.Cog):
         if len(parts) != 3 or parts[0] != PREFIX:
             return
         try:
+            if parts[1] == "rank" and await features.deny(interaction, "economy"):
+                return
             if parts[1] == "sec":
                 await self.show_section(interaction, parts[2])
             elif parts[1] == "run":
@@ -128,7 +131,9 @@ class CommandGuideCog(commands.Cog):
         title, icon, cmds = SECTIONS[int(index)]
         view = discord.ui.View(timeout=VIEW_TIMEOUT)
         for name, cicon, label in cmds:
-            if find_command(self.bot, name):
+            cmd = find_command(self.bot, name)
+            feature = features.feature_of_command(cmd) if cmd else None
+            if cmd and (not feature or await features.is_on(getattr(interaction, "guild_id", None), feature)):
                 view.add_item(discord.ui.Button(label=label, emoji=pe(cicon), style=discord.ButtonStyle.secondary,
                                                 custom_id=f"{PREFIX}:run:{name.replace(' ', '.')}"))
         if not view.children:
@@ -140,6 +145,8 @@ class CommandGuideCog(commands.Cog):
         cmd = find_command(self.bot, name) if name in all_commands() else None
         if not cmd:
             return await interaction.response.send_message(f"{e('alert')}このコマンドは使えなくなりました。", ephemeral=True)
+        if await features.deny(interaction, features.feature_of_command(cmd)):
+            return
         if name == "profile_bio":  # 入力が要るので入力欄を出す（何も入れずに実行すると一言が消えてしまう）
             return await interaction.response.send_modal(BioModal(cmd))
         if name == "ranking":  # 項目を選んでもらう

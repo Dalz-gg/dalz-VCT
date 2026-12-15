@@ -6,6 +6,7 @@ from discord import app_commands
 from discord.ext import commands
 
 from economy import achievements as ach_mod
+from economy import features
 from economy import config, settings
 from economy.achievement_render import CategorySummary, Entry, render_board, render_list, render_unlock, run
 from economy.achievements import ACHIEVEMENT_MAP, ACHIEVEMENTS, CATEGORIES, CATEGORY_MAP
@@ -228,6 +229,8 @@ class AchievementCog(commands.Cog):
     async def check(self, member, channel=None, force=False):
         if not isinstance(member, discord.Member) or member.bot:
             return []
+        if not await features.is_on(member.guild.id, "achievements"):
+            return []
         key = (member.guild.id, member.id)
         now = time.monotonic()
         if not force and now - self.last_check.get(key, 0) < config.ACHIEVEMENT_CHECK_COOLDOWN:
@@ -278,7 +281,7 @@ class AchievementCog(commands.Cog):
     # --- シークレット・画像投稿の承認 ---
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message):
-        if message.author.bot or not message.guild:
+        if message.author.bot or not message.guild or not await features.is_on(message.guild.id, "achievements"):
             return
         hour = datetime.datetime.now(JST).hour
         secret = "night_owl" if 3 <= hour < 5 else "early_bird" if 5 <= hour < 7 else None

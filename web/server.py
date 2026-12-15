@@ -21,7 +21,7 @@ from aiohttp import web
 from PIL import Image
 
 from economy import achievements as ach_mod
-from economy import config, member_admin, rank_roles, shop_admin
+from economy import config, features, member_admin, rank_roles, shop_admin
 from economy.member_actions import ledger_label
 from economy import compose
 from economy import settings as bot_settings
@@ -154,6 +154,11 @@ class Dashboard:
             web.post("/api/guilds/{gid}/intro", self.set_intro),
             web.post("/api/guilds/{gid}/panels", self.add_panel),
             web.post("/api/guilds/{gid}/bot-settings", self.set_bot_setting),
+            web.post("/api/guilds/{gid}/features", self.set_feature),
+            web.patch("/api/guilds/{gid}/bot-profile", self.set_bot_profile),
+            web.post("/api/guilds/{gid}/bot-profile/avatar", self.set_bot_avatar),
+            web.post("/api/guilds/{gid}/points", self.bulk_points),
+            web.post("/api/guilds/{gid}/reset-server", self.reset_server),
             web.post("/api/guilds/{gid}/rank-roles", self.create_rank_roles),
             web.get("/api/guilds/{gid}/posts", self.list_posts),
             web.post("/api/guilds/{gid}/posts", self.save_post),
@@ -398,7 +403,141 @@ class Dashboard:
             panels=panels,
             bot_settings=await self.bot_settings_json(guild),
             vct_notify=await self.vct_notify_json(guild),
+            features=await features.states(guild.id),
+            bot_profile=self.bot_profile_json(guild),
+            resets=[{"key": k, "label": label} for k, (label, _) in RESET_PARTS.items()],
         )
+
+    # ==========================================
+    # API: 機能の ON/OFF・BOTの見た目（サーバーごと）
+    # ==========================================
+    async def set_feature(self, request):
+        guild, member = self.member_of(request)
+        body = await request.json()
+        key = body.get("key")
+        if key not in features.FEATURES or not isinstance(body.get("enabled"), bool):
+            raise _http_error(400, "設定の内容が正しくありません。")
+        await features.set_enabled(guild.id, key, body["enabled"])
+        label = features.FEATURES[key].label
+        state = "ON" if body["enabled"] else "OFF"
+        await self.log(guild, member, "設定", f"機能「{label}」: {state}")
+        return ok(features=await features.states(guild.id), message=f"「{label}」を {state} にしました。")
+
+    def bot_profile_json(self, guild) -> dict:
+        me = guild.me
+        user = getattr(self.bot, "user", None)
+        return {
+            "name": me.display_name, "nick": getattr(me, "nick", None) or "",
+            "default_name": (user.global_name or user.name) if user else me.display_name,
+            "avatar": me.display_avatar.url, "custom_avatar": getattr(me, "guild_avatar", None) is not None,
+            "default_avatar": user.display_avatar.url if user else me.display_avatar.url,
+            "can_nick": getattr(me.guild_permissions, "change_nickname", False),
+        }
+
+    async def _edit_me(self, guild, member, **changes):
+        try:
+            return await guild.me.edit(**changes, reason=f"Webダッシュボードから変更（{member}）")
+        except TypeError:  # discord.py が古い（2.7 より前）とアイコンを変えられない
+            raise _http_error(400, "BOTの部品が古いため変更できません。Portainer で dalz-bot を Restart してから試してください。")
+        except discord.Forbidden:
+            if "nick" in changes:
+                raise _http_error(400, "BOTに「ニックネームの変更」の権限がありません。Discordの「サーバー設定 → ロール」で、BOTのロールに付けてください。")
+            raise _http_error(400, "Discordに変更を断られました。BOTの権限を確認してください。")
+        except discord.HTTPException as err:
+            raise _http_error(400, f"変更できませんでした（{err.text or err.status}）。少し時間をおいて試してください。")
+
+    async def set_bot_profile(self, request):
+        """このサーバーでのBOTの名前（ニックネーム）。空にすると元の名前に戻す"""
+        guild, member = self.member_of(request)
+        body = await request.json()
+        nick = str(body.get("nick") or "").strip()
+        if len(nick) > 32:
+            raise _http_error(400, "名前は32文字までです。")
+        await self._edit_me(guild, member, nick=nick or None)
+        shown = nick or "元の名前"
+        await self.log(guild, member, "BOTの見た目", f"名前: {shown}")
+        return ok(bot_profile=self.bot_profile_json(guild), message=f"このサーバーでのBOTの名前を「{shown}」にしました。")
+
+    async def set_bot_avatar(self, request):
+        """このサーバーでのBOTのアイコン（remove=1 で元のアイコンに戻す）"""
+        guild, member = self.member_of(request)
+        form = await request.post()
+        if form.get("remove") == "1":
+            new = await self._edit_me(guild, member, avatar=None)
+            await self.log(guild, member, "BOTの見た目", "アイコンを元に戻す")
+            message = "BOTのアイコンを元に戻しました。"
+        else:
+            upload = form.get("file")
+            if not isinstance(upload, web.FileField):
+                raise _http_error(400, "画像を選んでください。")
+            data = upload.file.read(10 * 1024 * 1024 + 1)
+            if len(data) > 10 * 1024 * 1024:
+                raise _http_error(400, "画像は10MBまでです。")
+            try:
+                fmt = Image.open(BytesIO(data)).format
+            except Exception:
+                fmt = None
+            if fmt not in ("PNG", "JPEG", "GIF"):
+                raise _http_error(400, "PNG・JPEG・GIF の画像を選んでください。")
+            new = await self._edit_me(guild, member, avatar=data)
+            await self.log(guild, member, "BOTの見た目", "アイコンを変更")
+            message = "このサーバーでのBOTのアイコンを変えました。"
+        profile = self.bot_profile_json(guild)
+        if new is not None:  # キャッシュの更新を待たずに、新しいアイコンを返す
+            profile.update(avatar=new.display_avatar.url, custom_avatar=new.guild_avatar is not None)
+        return ok(bot_profile=profile, message=message)
+
+    # ==========================================
+    # API: FP・XP のまとめて操作・サーバー全員のリセット
+    # ==========================================
+    async def bulk_points(self, request):
+        guild, admin = self.member_of(request, admin=True)
+        body = await request.json()
+        kind, mode, target = body.get("kind"), body.get("mode"), body.get("target")
+        if kind not in member_admin.POINT_KINDS or mode not in member_admin.POINT_MODES or (kind == "xp" and mode == "set"):
+            raise _http_error(400, "操作を選んでください。")
+        try:
+            amount = int(str(body.get("amount")).replace(",", ""))
+        except ValueError:
+            raise _http_error(400, "数字を入力してください。")
+        if amount < (0 if mode == "set" else 1) or amount > member_admin.MAX_POINTS:
+            raise _http_error(400, f"{'0' if mode == 'set' else '1'}〜{member_admin.MAX_POINTS:,} の数字を入力してください。")
+        target_id = None
+        if target == "all":
+            targets, label = [m for m in guild.members if not m.bot], "全員"
+        elif target == "role":
+            try:
+                role = guild.get_role(int(body.get("target_id")))
+            except (TypeError, ValueError):
+                role = None
+            if role is None or role.is_default():
+                raise _http_error(400, "ロールを選んでください。")
+            targets, label = [m for m in role.members if not m.bot], f"ロール {role.name}"
+        elif target == "member":
+            try:
+                one = guild.get_member(int(body.get("target_id")))
+            except (TypeError, ValueError):
+                one = None
+            if one is None or one.bot:
+                raise _http_error(404, "メンバーが見つかりません（サーバーを抜けた可能性があります）。")
+            targets, label, target_id = [one], one.display_name, one.id
+        else:
+            raise _http_error(400, "対象を選んでください。")
+        if not targets:
+            raise _http_error(400, "対象のメンバーがいません。")
+        detail = await member_admin.bulk_points(self.bot, guild, admin, targets, kind, mode, amount, label, target_id, via=VIA)
+        return ok(message=f"{detail}しました。")
+
+    async def reset_server(self, request):
+        guild, admin = self.member_of(request, admin=True)
+        body = await request.json()
+        part = body.get("part")
+        if part not in RESET_PARTS:
+            raise _http_error(400, "リセットする項目を選んでください。")
+        if str(body.get("confirm") or "").strip() != "リセット":
+            raise _http_error(400, "確認のため「リセット」と入力してください。")
+        detail = await member_admin.reset_server(guild, admin, part, via=VIA)
+        return ok(message=f"サーバー全員の{detail}しました。")
 
     async def vct_notify_json(self, guild) -> dict | None:
         """VCT の自動お知らせ（ニュース・試合開始・試合結果）の投稿先。VCT の機能が無いときは None"""
