@@ -5,7 +5,7 @@ from discord import app_commands
 from discord.ext import commands, tasks
 
 from economy import config, features, member_actions, reply
-from economy.db import EconomyDB, LevelUp, get_level_progress, calculate_level_from_xp
+from economy.db import EconomyDB, LevelUp, get_base_xp_for_level, get_level_progress, calculate_level_from_xp
 from economy.emojis import e, pe
 from economy.profile import build_profile_card
 from economy.sticky import sticky_panel
@@ -83,6 +83,66 @@ def fp_panel_embed() -> discord.Embed:
 @sticky_panel("wallet_panel", "FPの案内パネル")
 async def build_fp_panel(bot, channel):
     return {"embed": fp_panel_embed(), "view": FpPanelView()}
+
+
+# ==========================================
+# レベルの案内パネル（FP の案内パネルと同じ作り）
+# ==========================================
+def level_gauge(ratio: float, width: int = 12) -> str:
+    filled = round(max(0.0, min(1.0, ratio)) * width)
+    return "█" * filled + "░" * (width - filled)
+
+
+class LevelPanelView(discord.ui.View):
+    def __init__(self):
+        super().__init__(timeout=None)
+        self.check_level_button.emoji = pe("levelup")
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return not await features.deny(interaction, "economy")
+
+    @discord.ui.button(label="自分のレベルを見る", style=discord.ButtonStyle.secondary, custom_id="level_panel:check")
+    async def check_level_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not interaction.guild:
+            return await reply.error(interaction, f"{e('cross')}サーバー内でのみ使用できます。")
+        stats = await EconomyDB.get_member(interaction.guild.id, interaction.user.id)
+        level, xp_in, needed, progress = get_level_progress(stats["xp"])
+        await interaction.response.send_message(embed=discord.Embed(description=(
+            f"### {e('levelup')}Lv.{level}\n"
+            f"`{level_gauge(progress)}` **{round(progress * 100)}%**\n"
+            f"次のレベルまで **あと {needed - xp_in:,} XP**（累計 {stats['xp']:,} XP）\n"
+            "-# `/profile` でプロフィールカード、`/ranking` でサーバー内の順位を見られます"
+        ), color=discord.Color.default()), ephemeral=True)
+
+
+def level_panel_embed() -> discord.Embed:
+    lv = lambda n: f"Lv.{n} = **{get_base_xp_for_level(n):,}**"
+    reward = lambda n: config.LEVEL_UP_DP_BASE + n * config.LEVEL_UP_DP_PER_LEVEL
+    daily_min, daily_max = config.DAILY_XP_RANGE
+    return discord.Embed(
+        description=(
+            f"## {e('levelup')}レベル（XP）\n"
+            "チャット・リアクション・VCでの活動で **XP** が貯まり、レベルが上がります。\n"
+            "`/profile` でプロフィールカード、`/ranking` でサーバー内の順位を見られます。\n\n"
+            "### XPの貯め方\n"
+            f"- メッセージを送る **+{config.XP_PER_MESSAGE} XP**（{config.MESSAGE_XP_COOLDOWN}秒に1回まで）\n"
+            f"- リアクションを付ける **+{config.XP_PER_REACTION} XP**（{config.REACTION_XP_COOLDOWN}秒に1回まで）\n"
+            f"- VCにいる **1分ごとに +{config.XP_PER_VC_MINUTE} XP**（スピーカーをオフにしている間は除く）\n"
+            f"- `/daily` のデイリー報酬 **+{daily_min}〜{daily_max} XP**\n"
+            "- 実績の報酬\n\n"
+            "### レベルの目安（累計XP）\n"
+            f"{lv(2)} ・ {lv(5)} ・ {lv(10)} ・ {lv(20)}\n"
+            "-# 上のレベルほど、次のレベルまでに必要なXPが増えます\n\n"
+            f"### {e('gift')}レベルアップ報酬\n"
+            f"レベルが上がるたびに **FP** がもらえます（Lv.2 で {reward(2):,} {P}、Lv.10 で {reward(10):,} {P}。上がるほど増えます）"
+        ),
+        color=discord.Color.default()
+    )
+
+
+@sticky_panel("level_panel", "レベルの案内パネル")
+async def build_level_panel(bot, channel):
+    return {"embed": level_panel_embed(), "view": LevelPanelView()}
 
 
 # ==========================================
@@ -269,4 +329,5 @@ class CardCog(commands.Cog):
 async def setup(bot):
     await bot.add_cog(CardCog(bot))
     bot.add_view(FpPanelView())
+    bot.add_view(LevelPanelView())
     bot.add_view(LegacyWalletView())
