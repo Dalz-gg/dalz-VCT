@@ -1,4 +1,4 @@
-"""ショップ商品の登録（/shop_admin コマンドとWebダッシュボードの両方から使う）"""
+"""ショップ商品の登録（Webダッシュボードから使う）"""
 import asyncio
 import os
 import re

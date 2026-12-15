@@ -5,14 +5,14 @@ import aiohttp
 import aiosqlite
 import asyncio
 import os
-from economy import reply, settings
+from economy import features, reply, settings
 from economy.emojis import e as em, pe, set_emojis
 
 # --- 設定 ---
 DB_PATH = "data/valorant_system.db"
 API_KEY = os.getenv("HENRIK_API_KEY", "")  # .env に書く
 
-# ランクロールは /settings role rank_iron 〜 rank_radiant で変えられる（economy/settings.py の RANK_KEYS）
+# ランクロールは Web ダッシュボードの「BOTの設定」で変えられる（economy/settings.py の RANK_KEYS）
 
 # --- アカウント連携用モーダル ---
 class RiotLinkModal(discord.ui.Modal, title="Riotアカウント連携"):
@@ -196,6 +196,9 @@ class ValoPortalView(discord.ui.View):
         set_emojis(self, btn_link="link", btn_status="chart", btn_rank="trophy")
         self.cog = cog
 
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return not await features.deny(interaction, "valorant")
+
     @discord.ui.button(label="ID登録・変更", style=discord.ButtonStyle.secondary, custom_id="portal:link")
     async def btn_link(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.send_modal(RiotLinkModal(self.cog))
@@ -219,7 +222,8 @@ class ValoStats(commands.Cog):
             async with db.execute("SELECT name, tag FROM riot_users WHERE user_id = ?", (user_id,)) as cursor:
                 return await cursor.fetchone()
 
-    @app_commands.command(name="send_valo_portal", description="ポータル設置")
+    @app_commands.command(name="send_valo_portal", description="【管理者】VALORANT総合ポータルを設置します")
+    @app_commands.default_permissions(administrator=True)
     @app_commands.checks.has_permissions(administrator=True)
     async def send_portal(self, interaction: discord.Interaction):
         embed = discord.Embed(

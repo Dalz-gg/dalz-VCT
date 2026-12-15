@@ -1,4 +1,4 @@
-"""運営によるメンバーデータの編集（/data コマンドとWebダッシュボードの両方から使う）。
+"""運営によるメンバーデータの編集（Webダッシュボードから使う）。
 どの操作も運営の操作ログ（admin_log）に残す。"""
 from economy.achievements import ACHIEVEMENT_MAP
 from economy.db import RESET_PARTS, EconomyDB, calculate_level_from_xp, get_base_xp_for_level
@@ -74,3 +74,35 @@ async def give_item(guild, admin, member, item_id, via=""):
     detail = f"アイテム「{item['name']}」をプレゼント"
     await EconomyDB.log_admin(guild.id, admin.id, member.id, "アイテム", detail + via)
     return True, detail
+
+
+POINT_KINDS = {"fp": "FP", "xp": "XP"}
+POINT_MODES = {"add": "付与", "remove": "没収", "set": "設定"}  # XP は add / remove だけ
+MAX_POINTS = 10_000_000
+
+
+async def bulk_points(bot, guild, admin, targets, kind, mode, amount, target_label, target_id=None, via="") -> str:
+    """FP・XP をまとめて付与・没収・設定する（targets はメンバーのリスト、target_id は1人だけのときのID）。結果の文を返す"""
+    if kind not in POINT_KINDS or mode not in POINT_MODES or (kind == "xp" and mode == "set"):
+        raise ValueError((kind, mode))
+    ids = [m.id for m in targets]
+    if kind == "fp":
+        await EconomyDB.set_dp_bulk(guild.id, ids, amount, mode, reason=f"admin:{admin.id}")
+    else:
+        card = bot.get_cog("CardCog") if bot else None
+        delta = amount if mode == "add" else -amount
+        for uid in ids:
+            level_up = await EconomyDB.grant_xp(guild.id, uid, delta, reason=f"admin:{admin.id}")
+            if level_up and card:
+                await card.notify_level_up(guild, level_up)  # 「指定チャンネル」のときだけ通知が出る
+    detail = f"{amount:,} {POINT_KINDS[kind]} を{POINT_MODES[mode]}（{target_label}・{len(ids)}人）"
+    await EconomyDB.log_admin(guild.id, admin.id, target_id, POINT_KINDS[kind], detail + via)
+    return detail
+
+
+async def reset_server(guild, admin, part, via="") -> str:
+    """サーバー全員のデータを項目ごとにリセットする。結果の文を返す"""
+    count = await EconomyDB.reset_guild(guild.id, part)
+    detail = f"{RESET_PARTS[part][0]} をリセット（{count}人）"
+    await EconomyDB.log_admin(guild.id, admin.id, None, "サーバーリセット", detail + via)
+    return detail

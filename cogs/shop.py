@@ -2,7 +2,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from economy import config, member_actions, shop_admin
+from economy import config, member_actions
 from economy.db import EQUIP_COLUMNS, EconomyDB
 from economy.emojis import e, pe
 from economy.profile import build_profile_card
@@ -211,8 +211,6 @@ class ShopCog(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
 
-    admin = app_commands.Group(name="shop_admin", description="管理者用: ショップ商品の管理", default_permissions=discord.Permissions(administrator=True))
-
     async def _open(self, interaction: discord.Interaction, mode: str):
         if not interaction.guild:
             return await interaction.response.send_message(f"{e('cross')}サーバー内でのみ使用できます。", ephemeral=True)
@@ -230,109 +228,6 @@ class ShopCog(commands.Cog):
     async def customize(self, interaction: discord.Interaction):
         await self._open(interaction, "closet")
 
-    # --- 管理者: 商品登録 ---
-    async def item_autocomplete(self, interaction: discord.Interaction, current: str):
-        items = await EconomyDB.list_items(interaction.guild_id, active_only=False)
-        choices = []
-        for item in items:
-            label = f"#{item['id']} {item_label(item, icon=False)} ({item['price']} FP){'' if item['active'] else ' [販売停止]'}"
-            if current.lower() in label.lower():
-                choices.append(app_commands.Choice(name=label[:100], value=str(item["id"])))
-        return choices[:25]
-
-    @admin.command(name="add_background", description="背景画像を商品として登録します（1200x640に自動で切り抜き）")
-    @app_commands.describe(name="商品名", price="価格(FP)", image="背景画像", description="説明（任意）")
-    async def add_background(self, interaction: discord.Interaction, name: app_commands.Range[str, 1, 50],
-                             price: app_commands.Range[int, 0], image: discord.Attachment, description: app_commands.Range[str, 0, 80] = None):
-        if not (image.content_type or "").startswith("image/"):
-            return await interaction.response.send_message(f"{e('cross')}画像ファイルを添付してください。", ephemeral=True)
-        await interaction.response.defer(ephemeral=True)
-        try:
-            item_id = await shop_admin.add_background(interaction.guild_id, name, price, description, await image.read())
-        except shop_admin.ShopError as err:
-            return await interaction.followup.send(f"{e('cross')}{err}", ephemeral=True)
-        await interaction.followup.send(f"{e('check')}背景 **{name}**（#{item_id} / {price:,} FP）を登録しました。", ephemeral=True)
-
-    @admin.command(name="add_font", description="フォントファイル(.ttf/.otf)を商品として登録します")
-    @app_commands.describe(name="商品名", price="価格(FP)", font_file="フォントファイル", description="説明（任意）")
-    async def add_font(self, interaction: discord.Interaction, name: app_commands.Range[str, 1, 50],
-                       price: app_commands.Range[int, 0], font_file: discord.Attachment, description: app_commands.Range[str, 0, 80] = None):
-        await interaction.response.defer(ephemeral=True)
-        try:
-            item_id, has_japanese = await shop_admin.add_font(interaction.guild_id, name, price, description,
-                                                               font_file.filename, await font_file.read())
-        except shop_admin.ShopError as err:
-            return await interaction.followup.send(f"{e('cross')}{err}", ephemeral=True)
-        warn = "" if has_japanese else f"\n{e('alert')}このフォントは日本語（かな・漢字）を含まないため、日本語部分はデフォルトフォントで表示されます。"
-        await interaction.followup.send(f"{e('check')}フォント **{name}**（#{item_id} / {price:,} FP）を登録しました。{warn}\n-# フォントのライセンスが再配布・商用利用に問題ないか確認してください。", ephemeral=True)
-
-    @admin.command(name="add_title", description="称号を商品として登録します")
-    @app_commands.describe(text="カードに表示する称号", price="価格(FP)", description="説明（任意）")
-    async def add_title(self, interaction: discord.Interaction, text: app_commands.Range[str, 1, 30],
-                        price: app_commands.Range[int, 0], description: app_commands.Range[str, 0, 80] = None):
-        item_id = await shop_admin.add_title(interaction.guild_id, text, price, description)
-        await interaction.response.send_message(f"{e('check')}称号 **{text}**（#{item_id} / {price:,} FP）を登録しました。", ephemeral=True)
-
-    @admin.command(name="add_color", description="テーマカラー（リング・バー・称号の色）を商品として登録します")
-    @app_commands.describe(name="商品名", price="価格(FP)", color="カラーコード（例: #5DE2FF）", description="説明（任意）")
-    async def add_color(self, interaction: discord.Interaction, name: app_commands.Range[str, 1, 50],
-                        price: app_commands.Range[int, 0], color: str, description: app_commands.Range[str, 0, 80] = None):
-        try:
-            value = shop_admin.normalize_color(color)
-        except shop_admin.ShopError as err:
-            return await interaction.response.send_message(f"{e('cross')}{err}", ephemeral=True)
-        item_id = await EconomyDB.add_item(interaction.guild_id, "color", name, price, description, value=value)
-        await interaction.response.send_message(f"{e('check')}テーマカラー **{name}** `{value}`（#{item_id} / {price:,} FP）を登録しました。", ephemeral=True)
-
-    @admin.command(name="edit", description="商品の価格・名前・説明・販売状態を変更します")
-    @app_commands.describe(item="対象の商品", price="新しい価格", name="新しい名前", description="新しい説明", on_sale="販売中にするか")
-    @app_commands.autocomplete(item=item_autocomplete)
-    async def edit_item(self, interaction: discord.Interaction, item: str, price: app_commands.Range[int, 0] = None,
-                        name: app_commands.Range[str, 1, 50] = None, description: app_commands.Range[str, 0, 80] = None, on_sale: bool = None):
-        target = await EconomyDB.get_item(interaction.guild_id, int(item)) if item.isdigit() else None
-        if not target:
-            return await interaction.response.send_message(f"{e('cross')}商品が見つかりません。", ephemeral=True)
-        fields = {"price": price, "name": name, "description": description, "active": None if on_sale is None else int(on_sale)}
-        if target["kind"] == "title" and name:
-            fields["value"] = name
-        await EconomyDB.update_item(interaction.guild_id, target["id"], **fields)
-        await interaction.response.send_message(f"{e('check')}#{target['id']} {item_label(target)} を更新しました。", ephemeral=True)
-
-    @admin.command(name="give", description="商品をメンバーにプレゼントします（イベント報酬など）")
-    @app_commands.describe(item="プレゼントする商品", member="受け取るメンバー")
-    @app_commands.autocomplete(item=item_autocomplete)
-    async def give_item(self, interaction: discord.Interaction, item: str, member: discord.Member):
-        target = await EconomyDB.get_item(interaction.guild_id, int(item)) if item.isdigit() else None
-        if not target:
-            return await interaction.response.send_message(f"{e('cross')}商品が見つかりません。", ephemeral=True)
-        added = await EconomyDB.give_item(interaction.guild_id, member.id, target["id"])
-        if added:
-            await EconomyDB.log_admin(interaction.guild_id, interaction.user.id, member.id, "アイテム", f"アイテム「{target['name']}」をプレゼント")
-        msg = f"{e('gift')}{member.mention} に {item_label(target)} をプレゼントしました。" if added else f"{e('alert')}すでに所持しています。"
-        await interaction.response.send_message(msg, ephemeral=True)
-
-    @admin.command(name="list", description="登録済みの商品一覧（販売停止中も含む）")
-    async def list_items(self, interaction: discord.Interaction):
-        items = await EconomyDB.list_items(interaction.guild_id, active_only=False)
-        if not items:
-            return await interaction.response.send_message("商品がありません。`/shop_admin seed` でスターター商品を登録できます。", ephemeral=True)
-        lines = [
-            f"`#{i['id']}` {item_label(i)} — {i['price']:,} FP{'' if i['active'] else ' ~~販売停止~~'}"
-            for i in items
-        ]
-        text = "\n".join(lines)
-        if len(text) > 4000:
-            text = text[:3990] + "\n…"
-        await interaction.response.send_message(embed=discord.Embed(title=f"{e('cart')}商品一覧", description=text, color=0xFF4655), ephemeral=True)
-
-    @admin.command(name="seed", description="スターター商品（背景5・称号6・カラー5）をまとめて登録します")
-    async def seed(self, interaction: discord.Interaction):
-        await interaction.response.defer(ephemeral=True)
-        added = await shop_admin.seed_starter_items(interaction.guild_id)
-        await interaction.followup.send(
-            f"{e('check')}スターター商品を {added} 個登録しました。\nフォントは `/shop_admin add_font` でフォントファイルを添付して登録してください。",
-            ephemeral=True
-        )
 
 
 async def setup(bot):

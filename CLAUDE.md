@@ -9,7 +9,9 @@ VCT ファンの Discord コミュニティ用 BOT。サイト（Dalz-gg/VCT）�
 ## 構成
 - Python / discord.py / aiohttp / SQLite。`main.py` → `cogs/` を全部読み込む。
 - `economy/` … FP（FAN Point）・XP・レベル・ショップ・実績・予想・ブラックジャック。数値は `economy/config.py`。
+- `economy/features.py` … サーバーごとの機能の ON/OFF（ダッシュボードで切り替え）。コマンドは `main.py` の Tree で止める。
 - `web/server.py` … 管理ダッシュボード（Discord ログイン）。`web/site_api.py` … サイトから呼ぶ API。同じ aiohttp アプリでポート 8080。
+- ダッシュボードは、サーバー管理の権限がある人には設定画面、無いメンバーにはマイページ（`web/static/mypage.js`）を出す。マイページの API は `web/member_api.py`（サイト用 API と同じ処理で、本人はログインで決める）。
 - `portainer/` … 本番の起動（`boot.sh`）と自動更新（`update.py`）。
 
 ## 本番の動き
@@ -33,8 +35,11 @@ VCT ファンの Discord コミュニティ用 BOT。サイト（Dalz-gg/VCT）�
 `.env`、`tailscale/state/`、`*.db`、`data/*.json`、`data/shop/`、`data/dashboard_uploads/`、`data/font.ttf`
 （運営者のサーバーのフォルダの場所も書かない。compose では変数にしてある）
 
-## 既知の問題
-- `cogs/food.py` と `cogs/thread.py` が同じクラス名 `ThreadCog` を使っていて、food が読み込めない。
+## コマンドの決まりごと
+- ダッシュボードで設定できることは、スラッシュコマンドを作らない（ダッシュボードに寄せる）。
+- 管理用コマンドは `@app_commands.default_permissions(administrator=True)`（グループなら Group 側に付ける）で管理者だけに見せ、説明の先頭に「【管理者】」を付ける。
+- メンバーに見えるコマンドはなるべく増やさない。
+- 機能に属するコマンドを足したら `economy/features.py` の `COMMANDS` にも書く。自動の処理やパネルのボタンは `features.is_on` / `features.deny` で止める。
 
 ## してはいけないこと
 - トークンやキーをチャットに貼らせない（Portainer の環境変数に直接入れてもらう）。

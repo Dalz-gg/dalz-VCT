@@ -9,7 +9,8 @@ import base64
 # 保存先パス
 PIN_DATA_PATH = "data/pins.json"
 
-class PinCog(commands.GroupCog, name="pin"):
+@app_commands.default_permissions(administrator=True)
+class PinCog(commands.GroupCog, name="pin", group_description="【管理者】メッセージを常にチャンネルの一番下に固定する"):
     def __init__(self, bot):
         self.bot = bot
         # 構造: { チャンネルID: { "msg_id": ID, "txt": 本文, "title": 題名, "desc": 説明, "color": 色, "img": bytes, "thumb": URL, "btn_l": 文字, "btn_u": URL } }
@@ -123,7 +124,7 @@ class PinCog(commands.GroupCog, name="pin"):
         await self.bot.wait_until_ready()
 
     # --- コマンド: embed.py の tweet と同じ引数構成 ---
-    @app_commands.command(name="set", description="リッチな内容でメッセージを最下部に固定します。")
+    @app_commands.command(name="set", description="【管理者】リッチな内容でメッセージを最下部に固定します")
     @app_commands.describe(
         content="本文（テキスト）",
         title="タイトル",
@@ -167,7 +168,7 @@ class PinCog(commands.GroupCog, name="pin"):
         await self.republish(interaction.channel_id)
         await interaction.followup.send(f"✅ {interaction.channel.mention} でリッチピン固定を開始しました。")
 
-    @app_commands.command(name="list", description="固定中のチャンネル一覧を表示します")
+    @app_commands.command(name="list", description="【管理者】固定中のチャンネル一覧を表示します")
     async def list_pins(self, interaction: discord.Interaction):
         sticky = self.bot.get_cog("StickyCog")
         panels = sticky.panels_in(interaction.guild_id) if sticky else []  # 自己紹介パネルなどBOTのパネル
@@ -178,7 +179,7 @@ class PinCog(commands.GroupCog, name="pin"):
         embed = discord.Embed(title="📌 固定中リスト", description="\n".join(lines), color=0x5865F2)
         await interaction.response.send_message(embed=embed, ephemeral=True)
 
-    @app_commands.command(name="remove", description="指定したチャンネルの固定を解除します")
+    @app_commands.command(name="remove", description="【管理者】指定したチャンネルの固定を解除します")
     async def remove_pin(self, interaction: discord.Interaction, channel: discord.TextChannel):
         if channel.id not in self.pins:
             sticky = self.bot.get_cog("StickyCog")

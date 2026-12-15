@@ -1,10 +1,10 @@
 """試合ごとの予想。
 
 - VCT FAN（非公式ファンサイト）の公開 API で、開始が近づいた試合（両チーム決定・開始時刻決定）の予想を
-  /settings の「予想の投稿先」(prediction_channel) に1試合ずつ自動で投稿する。未設定のサーバーでは何もしない
+  Web ダッシュボードの「BOTの設定」の「予想の投稿先」(prediction_channel) に1試合ずつ自動で投稿する。未設定のサーバーでは何もしない
 - 試合開始の時刻（または API で試合が始まった・終わった時点）で締め切り、結果が出たら自動で精算する
 - チームを選ぶだけでも参加でき、FPも賭けた人どうしで分け合う（計算は economy/predictions.py）
-- 運営は /predict create で試合に関係ない2択の予想も作れる（結果は /predict settle で確定）
+- 運営は /predict_admin create で試合に関係ない2択の予想も作れる（結果は /predict_admin settle で確定）
 """
 import datetime
 import time
@@ -15,7 +15,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
-from economy import config, predictions as P, reply, settings
+from economy import config, features, predictions as P, reply, settings
 from economy.db import EconomyDB
 from economy.emojis import e, pe
 from vctfan import client
@@ -172,6 +172,9 @@ class PredictButton(discord.ui.DynamicItem[discord.ui.Button], template=r"predic
     async def from_custom_id(cls, interaction, item, match):
         return cls(int(match["pid"]), match["action"])
 
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return not await features.deny(interaction, "predict")
+
     async def callback(self, interaction: discord.Interaction):
         cog = interaction.client.get_cog("PredictCog")
         if cog is None or not interaction.guild:
@@ -207,6 +210,8 @@ def is_manager(user) -> bool:
 
 class PredictCog(commands.Cog):
     predict = app_commands.Group(name="predict", description="試合の予想（的中率・連続的中・FP）", guild_only=True)
+    predict_admin = app_commands.Group(name="predict_admin", description="【管理者】予想の作成・確定・中止", guild_only=True,
+                                       default_permissions=discord.Permissions(administrator=True))
 
     def __init__(self, bot: commands.Bot):
         self.bot = bot
@@ -237,7 +242,7 @@ class PredictCog(commands.Cog):
             await channel.get_partial_message(pred["message_id"]).edit(
                 embed=prediction_embed(pred, await P.tally(pid)), view=prediction_view(pred))
         except discord.NotFound:
-            pass  # メッセージが消されていても予想そのものは続ける（/predict settle・cancel で片付けられる）
+            pass  # メッセージが消されていても予想そのものは続ける（/predict_admin settle・cancel で片付けられる）
         except discord.HTTPException as err:
             print(f"[Predict] メッセージを更新できませんでした (#{pid}): {err}")
 
@@ -351,6 +356,8 @@ class PredictCog(commands.Cog):
         """予想の投稿先が設定されているサーバー → チャンネル"""
         out = {}
         for guild in self.bot.guilds:
+            if not await features.is_on(guild.id, "predict"):
+                continue
             channel = await settings.channel(guild, "prediction_channel")
             if isinstance(channel, (discord.TextChannel, discord.Thread)):
                 out[guild.id] = channel
@@ -471,7 +478,7 @@ class PredictCog(commands.Cog):
             dot = e("dot_green") if pred["status"] == "open" else e("dot_red")
             line = f"{dot}**{title}** ・ {STATUS_LABELS[pred['status']]}（<t:{pred['closes_at']}:R>）・ID {pred['id']}"
             if pred["status"] == "closed" and now - pred["closes_at"] > STALE_AFTER:
-                line += f"\n-# {e('alert')}結果が取れていません。運営は /predict settle か /predict cancel で片付けられます。"
+                line += f"\n-# {e('alert')}結果が取れていません。運営は /predict_admin settle か /predict_admin cancel で片付けられます。"
             lines.append(line)
         embed = discord.Embed(title=f"{e('predict')}予想の一覧", description="\n".join(lines), color=RED)
         await interaction.response.send_message(embed=embed, ephemeral=True)
@@ -572,7 +579,7 @@ class PredictCog(commands.Cog):
             return [app_commands.Choice(name="選択肢1（赤）", value=1), app_commands.Choice(name="選択肢2（青）", value=2)]
         return [app_commands.Choice(name=f"{option_name(pred, side)}"[:100], value=side) for side in (1, 2)]
 
-    @predict.command(name="create", description="[運営] 試合に関係ない2択の予想を作ります（結果は /predict settle で確定）")
+    @predict_admin.command(name="create", description="【管理者】試合に関係ない2択の予想を作ります（結果は /predict_admin settle で確定）")
     @app_commands.describe(title="予想のお題", option1="選択肢1（赤）", option2="選択肢2（青）",
                            hour="締切の時（日本時間 0-23）", minute="締切の分（0-59）", date="締切の日付 YYYY-MM-DD（空欄で今日）",
                            channel="投稿先（空欄で予想の投稿先、未設定ならこのチャンネル）")
@@ -601,7 +608,7 @@ class PredictCog(commands.Cog):
         await EconomyDB.log_admin(interaction.guild_id, interaction.user.id, None, "予想", f"#{pid}「{title}」を作成")
         await interaction.followup.send(f"{e('check')}予想を作りました（ID {pid}）: {msg.jump_url}", ephemeral=True)
 
-    @predict.command(name="open", description="[運営] VCT FAN の試合の予想を今すぐ作ります（自動で作られる前に出したいとき）")
+    @predict_admin.command(name="open", description="【管理者】VCT FAN の試合の予想を今すぐ作ります（自動で作られる前に出したいとき）")
     @app_commands.describe(match_id="VCT FAN の試合ID（試合ページのURLの最後の数字）", channel="投稿先（空欄で予想の投稿先、未設定ならこのチャンネル）")
     async def cmd_open(self, interaction: discord.Interaction, match_id: int, channel: discord.TextChannel = None):
         if await self.deny(interaction):
@@ -624,7 +631,7 @@ class PredictCog(commands.Cog):
         await EconomyDB.log_admin(interaction.guild_id, interaction.user.id, None, "予想", f"#{pred['id']}「{pred['title']}」を作成（VCT FAN 試合 {match_id}）")
         await interaction.followup.send(f"{e('check')}予想を作りました（ID {pred['id']}）: {jump_url(pred)}", ephemeral=True)
 
-    @predict.command(name="settle", description="[運営] 予想の結果を確定して払い戻します")
+    @predict_admin.command(name="settle", description="【管理者】予想の結果を確定して払い戻します")
     @app_commands.describe(prediction="結果を確定する予想", winner="勝った側")
     @app_commands.autocomplete(prediction=active_autocomplete, winner=winner_autocomplete)
     async def cmd_settle(self, interaction: discord.Interaction, prediction: int, winner: int):
@@ -643,7 +650,7 @@ class PredictCog(commands.Cog):
         await EconomyDB.log_admin(interaction.guild_id, interaction.user.id, None, "予想", f"#{prediction}「{pred['title']}」の結果を「{name}」で確定")
         await interaction.followup.send(f"{e('check')}結果を **{name}** で確定しました（的中 {s.correct} / {s.picks}人）。", ephemeral=True)
 
-    @predict.command(name="cancel", description="[運営] 予想を中止し、賭けられたFPを全額返します")
+    @predict_admin.command(name="cancel", description="【管理者】予想を中止し、賭けられたFPを全額返します")
     @app_commands.describe(prediction="中止する予想")
     @app_commands.autocomplete(prediction=active_autocomplete)
     async def cmd_cancel(self, interaction: discord.Interaction, prediction: int):

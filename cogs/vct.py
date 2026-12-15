@@ -14,7 +14,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
-from economy import config, reply
+from economy import config, features, reply
 from economy.emojis import e as em, set_emojis
 from vctfan import client, render
 
@@ -22,7 +22,6 @@ DB_PATH = os.path.join(config.DATA_DIR, "vct.db")  # data/ はコンテナの外
 OLD_DB_PATH = "vct.db"                              # 以前の置き場所（あれば最初の起動で移す）
 
 Region = Literal["All", "Japan", "Pacific", "Americas", "EMEA", "China", "International"]
-NotifyKind = Literal["news", "start", "result"]
 NOTIFY_LABELS = {"news": "ニュース", "start": "試合開始", "result": "試合結果"}
 
 RESULT_WINDOW = 12 * 3600  # 見ていなかった試合の結果は、開始から12時間以内のものだけお知らせする
@@ -36,6 +35,9 @@ class VCTPanelView(discord.ui.View):
         super().__init__(timeout=None)
         set_emojis(self, btn_refresh="refresh", btn_results="chart")
         self.cog = cog
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return not await features.deny(interaction, "vct")
 
     @discord.ui.button(label="今すぐ更新", style=discord.ButtonStyle.primary, custom_id="vct_btn_refresh")
     async def btn_refresh(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -57,7 +59,7 @@ class VCTPanelView(discord.ui.View):
 
 
 class VCTCog(commands.Cog):
-    vct = app_commands.Group(name="vct", description="VCT の試合結果・日程・お知らせ")
+    vct = app_commands.Group(name="vct", description="VCT の試合結果・日程・トーナメント表")
 
     def __init__(self, bot: commands.Bot):
         self.bot = bot
@@ -127,7 +129,8 @@ class VCTCog(commands.Cog):
     async def _targets(self, kind: str) -> list[tuple[int, int, int | None]]:
         async with aiosqlite.connect(DB_PATH) as db:
             async with db.execute("SELECT guild_id, channel_id, role_id FROM vct_notify WHERE kind = ?", (kind,)) as cur:
-                return list(await cur.fetchall())
+                rows = list(await cur.fetchall())
+        return [r for r in rows if await features.is_on(r[0], "vct")]
 
     async def _send(self, kind: str, embed: discord.Embed):
         for _guild_id, channel_id, role_id in await self._targets(kind):
@@ -146,7 +149,7 @@ class VCTCog(commands.Cog):
             allowed_mentions=discord.AllowedMentions(roles=True, users=False, everyone=False),
         )
 
-    # ------------------------------------------------------------ お知らせの設定（/vct notify とダッシュボードで共通）
+    # ------------------------------------------------------------ お知らせの設定（ダッシュボードから使う）
     async def notify_settings(self, guild_id: int) -> dict[str, tuple[int, int | None]]:
         """種類 → (チャンネルID, メンションするロールID)。設定していない種類は入らない"""
         async with aiosqlite.connect(DB_PATH) as db:
@@ -280,9 +283,10 @@ class VCTCog(commands.Cog):
         await interaction.response.defer()
         await interaction.followup.send(embed=render.events_embed(await self.matches(), region))
 
-    @vct.command(name="panel", description="1分ごとに更新されるライブパネルをこのチャンネルに置きます")
+    @app_commands.command(name="vct_panel", description="【管理者】1分ごとに更新されるVCTライブパネルをこのチャンネルに置きます")
     @app_commands.describe(region="表示する地域")
-    @app_commands.default_permissions(manage_channels=True)
+    @app_commands.default_permissions(administrator=True)
+    @app_commands.guild_only()
     @app_commands.checks.has_permissions(manage_channels=True)
     async def slash_panel(self, interaction: discord.Interaction, region: Region = "All"):
         await interaction.response.send_message("ライブパネルを設置しました。", ephemeral=True)
@@ -291,39 +295,6 @@ class VCTCog(commands.Cog):
             await db.execute("INSERT OR REPLACE INTO vct_panels_v2 (channel_id, message_id, region) VALUES (?, ?, ?)",
                              (interaction.channel_id, msg.id, region))
             await db.commit()
-
-    @vct.command(name="notify", description="ニュース・試合開始・試合結果を自動で投稿するチャンネルを設定します")
-    @app_commands.describe(kind="お知らせの種類", channel="投稿先（省略するとこのチャンネル）", role="一緒にメンションするロール（任意）")
-    @app_commands.default_permissions(manage_guild=True)
-    @app_commands.checks.has_permissions(manage_guild=True)
-    async def slash_notify(self, interaction: discord.Interaction, kind: NotifyKind,
-                           channel: discord.TextChannel | None = None, role: discord.Role | None = None):
-        target = channel or interaction.channel
-        await self.set_notify_target(interaction.guild_id, kind, target.id, role.id if role else None)
-        mention = f"（{role.mention} をメンション）" if role else ""
-        await interaction.response.send_message(
-            f"{em('check')}{NOTIFY_LABELS[kind]}のお知らせを {target.mention} に投稿します{mention}。", ephemeral=True)
-
-    @vct.command(name="notify_off", description="自動のお知らせを止めます")
-    @app_commands.describe(kind="止めるお知らせの種類")
-    @app_commands.default_permissions(manage_guild=True)
-    @app_commands.checks.has_permissions(manage_guild=True)
-    async def slash_notify_off(self, interaction: discord.Interaction, kind: NotifyKind):
-        await self.set_notify_target(interaction.guild_id, kind, None)
-        await interaction.response.send_message(f"{NOTIFY_LABELS[kind]}のお知らせを止めました。", ephemeral=True)
-
-    @vct.command(name="notify_list", description="自動のお知らせの設定を表示します")
-    @app_commands.default_permissions(manage_guild=True)
-    async def slash_notify_list(self, interaction: discord.Interaction):
-        rows = await self.notify_settings(interaction.guild_id)
-        lines = []
-        for kind, label in NOTIFY_LABELS.items():
-            if kind in rows:
-                c, r = rows[kind]
-                lines.append(f"**{label}**: <#{c}>" + (f"（<@&{r}>）" if r else ""))
-            else:
-                lines.append(f"**{label}**: 未設定")
-        await interaction.response.send_message("\n".join(lines), ephemeral=True)
 
 
 async def setup(bot: commands.Bot):

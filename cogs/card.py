@@ -1,12 +1,11 @@
 import time
-from typing import Literal
 
 import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
-from economy import config, member_actions, reply
-from economy.db import EconomyDB, LevelUp, get_level_progress, calculate_level_from_xp
+from economy import config, features, member_actions, reply
+from economy.db import EconomyDB, LevelUp, get_base_xp_for_level, get_level_progress, calculate_level_from_xp
 from economy.emojis import e, pe
 from economy.profile import build_profile_card
 from economy.sticky import sticky_panel
@@ -33,6 +32,9 @@ class FpPanelView(discord.ui.View):
         super().__init__(timeout=None)
         self.check_balance_button.emoji = pe("list")
 
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return not await features.deny(interaction, "economy")
+
     @discord.ui.button(label="残高を確認する", style=discord.ButtonStyle.secondary, custom_id="wallet_balance_button")
     async def check_balance_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not interaction.guild:
@@ -45,6 +47,9 @@ class LegacyWalletView(discord.ui.View):
     """財布の廃止前に設置されたパネルの「財布を作成する」ボタン用（新しいパネルには出さない）"""
     def __init__(self):
         super().__init__(timeout=None)
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return not await features.deny(interaction, "economy")
 
     @discord.ui.button(label="財布を作成する", style=discord.ButtonStyle.success, custom_id="wallet_create_button")
     async def create_wallet_button(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -81,6 +86,66 @@ async def build_fp_panel(bot, channel):
 
 
 # ==========================================
+# レベルの案内パネル（FP の案内パネルと同じ作り）
+# ==========================================
+def level_gauge(ratio: float, width: int = 12) -> str:
+    filled = round(max(0.0, min(1.0, ratio)) * width)
+    return "█" * filled + "░" * (width - filled)
+
+
+class LevelPanelView(discord.ui.View):
+    def __init__(self):
+        super().__init__(timeout=None)
+        self.check_level_button.emoji = pe("levelup")
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return not await features.deny(interaction, "economy")
+
+    @discord.ui.button(label="自分のレベルを見る", style=discord.ButtonStyle.secondary, custom_id="level_panel:check")
+    async def check_level_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not interaction.guild:
+            return await reply.error(interaction, f"{e('cross')}サーバー内でのみ使用できます。")
+        stats = await EconomyDB.get_member(interaction.guild.id, interaction.user.id)
+        level, xp_in, needed, progress = get_level_progress(stats["xp"])
+        await interaction.response.send_message(embed=discord.Embed(description=(
+            f"### {e('levelup')}Lv.{level}\n"
+            f"`{level_gauge(progress)}` **{round(progress * 100)}%**\n"
+            f"次のレベルまで **あと {needed - xp_in:,} XP**（累計 {stats['xp']:,} XP）\n"
+            "-# `/profile` でプロフィールカード、`/ranking` でサーバー内の順位を見られます"
+        ), color=discord.Color.default()), ephemeral=True)
+
+
+def level_panel_embed() -> discord.Embed:
+    lv = lambda n: f"Lv.{n} = **{get_base_xp_for_level(n):,}**"
+    reward = lambda n: config.LEVEL_UP_DP_BASE + n * config.LEVEL_UP_DP_PER_LEVEL
+    daily_min, daily_max = config.DAILY_XP_RANGE
+    return discord.Embed(
+        description=(
+            f"## {e('levelup')}レベル（XP）\n"
+            "チャット・リアクション・VCでの活動で **XP** が貯まり、レベルが上がります。\n"
+            "`/profile` でプロフィールカード、`/ranking` でサーバー内の順位を見られます。\n\n"
+            "### XPの貯め方\n"
+            f"- メッセージを送る **+{config.XP_PER_MESSAGE} XP**（{config.MESSAGE_XP_COOLDOWN}秒に1回まで）\n"
+            f"- リアクションを付ける **+{config.XP_PER_REACTION} XP**（{config.REACTION_XP_COOLDOWN}秒に1回まで）\n"
+            f"- VCにいる **1分ごとに +{config.XP_PER_VC_MINUTE} XP**（スピーカーをオフにしている間は除く）\n"
+            f"- `/daily` のデイリー報酬 **+{daily_min}〜{daily_max} XP**\n"
+            "- 実績の報酬\n\n"
+            "### レベルの目安（累計XP）\n"
+            f"{lv(2)} ・ {lv(5)} ・ {lv(10)} ・ {lv(20)}\n"
+            "-# 上のレベルほど、次のレベルまでに必要なXPが増えます\n\n"
+            f"### {e('gift')}レベルアップ報酬\n"
+            f"レベルが上がるたびに **FP** がもらえます（Lv.2 で {reward(2):,} {P}、Lv.10 で {reward(10):,} {P}。上がるほど増えます）"
+        ),
+        color=discord.Color.default()
+    )
+
+
+@sticky_panel("level_panel", "レベルの案内パネル")
+async def build_level_panel(bot, channel):
+    return {"embed": level_panel_embed(), "view": LevelPanelView()}
+
+
+# ==========================================
 # 💳 Card Cog
 # ==========================================
 class CardCog(commands.Cog):
@@ -93,9 +158,6 @@ class CardCog(commands.Cog):
 
     async def cog_unload(self):
         self.vc_tracker.cancel()
-
-    dp_group = app_commands.Group(name="fp", description="管理者用: FP管理コマンド", default_permissions=discord.Permissions(administrator=True))
-    xp_group = app_commands.Group(name="xp", description="管理者用: XP管理コマンド", default_permissions=discord.Permissions(administrator=True))
 
     async def _reply_error(self, interaction: discord.Interaction, message: str = None):
         message = message or f"{e('cross')}エラーが発生しました。"
@@ -128,7 +190,7 @@ class CardCog(commands.Cog):
     # --- 活動記録 ---
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message):
-        if message.author.bot or not message.guild:
+        if message.author.bot or not message.guild or not await features.is_on(message.guild.id, "economy"):
             return
         level_up = await EconomyDB.record_message(message.guild.id, message.author.id, time.time())
         if level_up:
@@ -139,6 +201,8 @@ class CardCog(commands.Cog):
     @commands.Cog.listener()
     async def on_raw_reaction_add(self, payload: discord.RawReactionActionEvent):
         if not payload.guild_id or not payload.member or payload.member.bot:
+            return
+        if not await features.is_on(payload.guild_id, "economy"):
             return
         level_up = await EconomyDB.record_reaction(payload.guild_id, payload.user_id, time.time())
         guild = self.bot.get_guild(payload.guild_id)
@@ -152,6 +216,8 @@ class CardCog(commands.Cog):
         """1分ごとにVC参加者へ時間・XP・FPを加算（再起動しても取りこぼさない）"""
         self.vc_minute += 1
         for guild in self.bot.guilds:
+            if not await features.is_on(guild.id, "economy"):
+                continue
             for vc in guild.voice_channels + guild.stage_channels:
                 if vc == guild.afk_channel:
                     continue
@@ -190,11 +256,6 @@ class CardCog(commands.Cog):
             import traceback
             traceback.print_exc()
             await self._reply_error(interaction, f"{e('cross')}カードの生成に失敗しました: {err}")
-
-    @app_commands.command(name="card", description="プロフィールカードを表示します（/profile と同じ）")
-    @app_commands.describe(member="表示したいメンバー（空欄なら自分）")
-    async def card_alias(self, interaction: discord.Interaction, member: discord.Member = None):
-        await self.profile_cmd.callback(self, interaction, member)
 
     @app_commands.command(name="profile_bio", description="プロフィールカードに表示する一言を設定します")
     @app_commands.describe(text="一言（60文字まで・空欄で削除）")
@@ -264,97 +325,9 @@ class CardCog(commands.Cog):
         embed = discord.Embed(title=f"{e('trophy')}ランキング: {category.name}", description="\n\n".join(lines), color=discord.Color.gold())
         await interaction.followup.send(embed=embed)
 
-    # --- レベルアップ通知設定 ---
-    @app_commands.command(name="levelup_notify", description="[管理者] レベルアップ通知の送り先を設定します")
-    @app_commands.describe(mode="通知の送り先", channel="mode が「指定チャンネル」のときの送信先")
-    @app_commands.default_permissions(administrator=True)
-    async def levelup_notify(self, interaction: discord.Interaction,
-                             mode: Literal["発言したチャンネル", "指定チャンネル", "通知しない"],
-                             channel: discord.TextChannel = None):
-        mode_value = {"発言したチャンネル": "same", "指定チャンネル": "channel", "通知しない": "off"}[mode]
-        if mode_value == "channel" and not channel:
-            return await interaction.response.send_message(f"{e('cross')}送信先のチャンネルを指定してください。", ephemeral=True)
-        await EconomyDB.set_levelup_mode(interaction.guild_id, mode_value, channel.id if channel else None)
-        where = channel.mention if mode_value == "channel" else mode
-        await interaction.response.send_message(f"{e('check')}レベルアップ通知: {where}", ephemeral=True)
-
-    # --- FP / XP 管理 ---
-    async def _resolve_targets(self, interaction, member, role):
-        if member is None and role is None:
-            await interaction.response.send_message(f"{e('cross')}メンバーまたはロールのいずれかを指定してください。", ephemeral=True)
-            return None
-        if member and role:
-            await interaction.response.send_message(f"{e('cross')}メンバーとロールを同時に指定することはできません。", ephemeral=True)
-            return None
-        targets = [member] if member else [m for m in role.members if not m.bot]
-        if not targets:
-            await interaction.response.send_message(f"{e('cross')}対象メンバーが見つかりません。", ephemeral=True)
-            return None
-        return targets
-
-    async def _process_dp(self, interaction, amount, mode, member, role):
-        if amount < 0:
-            return await interaction.response.send_message(f"{e('cross')}負の値は指定できません。", ephemeral=True)
-        targets = await self._resolve_targets(interaction, member, role)
-        if not targets:
-            return
-        await interaction.response.defer()
-        await EconomyDB.set_dp_bulk(interaction.guild.id, [t.id for t in targets], amount, mode, reason=f"admin:{interaction.user.id}")
-        action = {"add": "付与", "remove": "没収", "set": "設定"}[mode]
-        await EconomyDB.log_admin(interaction.guild.id, interaction.user.id, member.id if member else None, "FP",
-                                  f"{amount:,} FP を{action}（{'ロール ' + role.name if role else member.display_name}・{len(targets)}人）")
-        embed = discord.Embed(
-            title=f"{e('points')}FP 操作完了",
-            description=f"{(member or role).mention} の FPを**{action}**しました。",
-            color=discord.Color.green()
-        )
-        embed.add_field(name="指定数", value=f"{amount:,} {P}", inline=True)
-        embed.add_field(name="対象人数", value=f"{len(targets)} 人", inline=True)
-        await interaction.followup.send(embed=embed)
-
-    @dp_group.command(name="add", description="指定したメンバーまたはロールにFPを付与します")
-    @app_commands.describe(amount="付与する量", member="対象のメンバー", role="対象のロール")
-    async def dp_add(self, interaction: discord.Interaction, amount: int, member: discord.Member = None, role: discord.Role = None):
-        await self._process_dp(interaction, amount, "add", member, role)
-
-    @dp_group.command(name="remove", description="指定したメンバーまたはロールからFPを没収します")
-    @app_commands.describe(amount="没収する量", member="対象のメンバー", role="対象のロール")
-    async def dp_remove(self, interaction: discord.Interaction, amount: int, member: discord.Member = None, role: discord.Role = None):
-        await self._process_dp(interaction, amount, "remove", member, role)
-
-    @dp_group.command(name="set", description="指定したメンバーまたはロールのFPを指定値に上書きします")
-    @app_commands.describe(amount="設定する値", member="対象のメンバー", role="対象のロール")
-    async def dp_set(self, interaction: discord.Interaction, amount: int, member: discord.Member = None, role: discord.Role = None):
-        await self._process_dp(interaction, amount, "set", member, role)
-
-    async def _process_xp(self, interaction, amount, member, role):
-        if amount == 0:
-            return await interaction.response.send_message(f"{e('cross')}0以外を指定してください。", ephemeral=True)
-        targets = await self._resolve_targets(interaction, member, role)
-        if not targets:
-            return
-        await interaction.response.defer()
-        for t in targets:
-            lu = await EconomyDB.grant_xp(interaction.guild.id, t.id, amount, reason=f"admin:{interaction.user.id}")
-            if lu:
-                await self.notify_level_up(interaction.guild, lu, interaction.channel)
-        verb = "付与" if amount > 0 else "没収"
-        await EconomyDB.log_admin(interaction.guild.id, interaction.user.id, member.id if member else None, "XP",
-                                  f"{abs(amount):,} XP を{verb}（{'ロール ' + role.name if role else member.display_name}・{len(targets)}人）")
-        await interaction.followup.send(f"{e('check')}{(member or role).mention} の XP を **{abs(amount):,}** {verb}しました。（{len(targets)}人）")
-
-    @xp_group.command(name="add", description="指定したメンバーまたはロールにXPを付与します")
-    @app_commands.describe(amount="付与する量", member="対象のメンバー", role="対象のロール")
-    async def xp_add(self, interaction: discord.Interaction, amount: app_commands.Range[int, 1], member: discord.Member = None, role: discord.Role = None):
-        await self._process_xp(interaction, amount, member, role)
-
-    @xp_group.command(name="remove", description="指定したメンバーまたはロールからXPを没収します")
-    @app_commands.describe(amount="没収する量", member="対象のメンバー", role="対象のロール")
-    async def xp_remove(self, interaction: discord.Interaction, amount: app_commands.Range[int, 1], member: discord.Member = None, role: discord.Role = None):
-        await self._process_xp(interaction, -amount, member, role)
-
 
 async def setup(bot):
     await bot.add_cog(CardCog(bot))
     bot.add_view(FpPanelView())
+    bot.add_view(LevelPanelView())
     bot.add_view(LegacyWalletView())

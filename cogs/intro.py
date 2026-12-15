@@ -1,12 +1,12 @@
 """自己紹介: フォームで入力 → デザインしたカードを自己紹介フォーラムに投稿。カスタマイズするとカードも更新"""
 import asyncio
 import re
-from typing import Union
 
 import discord
 from discord import app_commands
 from discord.ext import commands
 
+from economy import features
 from economy.db import INTRO_FIELDS, EconomyDB
 from economy.emojis import e, pe, set_emojis
 from economy.profile import build_intro_card
@@ -91,6 +91,9 @@ class IntroPanelView(discord.ui.View):
         self.write.emoji = pe("edit")
         self.refresh.emoji = pe("refresh")
 
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return not await features.deny(interaction, "intro")
+
     @discord.ui.button(label="自己紹介を書く", style=discord.ButtonStyle.primary, custom_id="intro:write")
     async def write(self, interaction: discord.Interaction, button: discord.ui.Button):
         await open_form(interaction)
@@ -132,6 +135,9 @@ class IntroPostButton(discord.ui.DynamicItem[discord.ui.Button], template=r"intr
     @classmethod
     async def from_custom_id(cls, interaction, item, match):
         return cls(match["action"], int(match["uid"]))
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return not await features.deny(interaction, "intro")
 
     async def callback(self, interaction: discord.Interaction):
         if self.action == "edit":
@@ -242,7 +248,7 @@ class IntroCog(commands.Cog):
             if not message and not create:
                 return None, None
             if not message and not isinstance(target, (discord.ForumChannel, discord.TextChannel)):
-                return None, "自己紹介チャンネルが設定されていません（運営が /intro_setup で設定します）。"
+                return None, "自己紹介チャンネルが設定されていません（運営が Web ダッシュボードで設定します）。"
 
             image = await build_intro_card(member, intro)
             file = discord.File(image, filename="intro.png")
@@ -352,15 +358,6 @@ class IntroCog(commands.Cog):
     @app_commands.guild_only()
     async def intro(self, interaction: discord.Interaction):
         await open_form(interaction)
-
-    @app_commands.command(name="intro_setup", description="[管理者] 自己紹介チャンネルを設定し、入力パネルを設置します")
-    @app_commands.describe(channel="自己紹介カードを投稿するチャンネル（フォーラムまたはテキストチャンネル）")
-    @app_commands.default_permissions(administrator=True)
-    @app_commands.guild_only()
-    async def intro_setup(self, interaction: discord.Interaction, channel: Union[discord.ForumChannel, discord.TextChannel]):
-        await interaction.response.defer(ephemeral=True)
-        ok, message = await self.setup_channel(channel)
-        await interaction.followup.send(f"{e('check' if ok else 'alert')}{message}", ephemeral=True)
 
     async def setup_channel(self, channel):
         """自己紹介チャンネルを設定してパネルを置く（Webダッシュボードからも使う）。(成功したか, 結果の文) を返す"""

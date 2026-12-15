@@ -5,7 +5,7 @@ import asyncio
 
 from economy import settings
 
-# 担当者は /settings user ticket_owner で変えられる
+# 担当者は Web ダッシュボードの「BOTの設定」で変えられる
 
 # --- 1. チケットを閉じるボタン (永続View) ---
 class TicketCloseView(ui.View):
@@ -108,7 +108,8 @@ class Ticket(commands.Cog):
         self.bot = bot
         self.target_category_id = None
 
-    @app_commands.command(name="set_ticket_category", description="チケットを作成するカテゴリーを指定します")
+    @app_commands.command(name="set_ticket_category", description="【管理者】チケットを作成するカテゴリーを指定します")
+    @app_commands.default_permissions(administrator=True)
     @app_commands.checks.has_permissions(administrator=True)
     async def set_category(self, interaction: discord.Interaction, category: discord.CategoryChannel):
         self.target_category_id = category.id

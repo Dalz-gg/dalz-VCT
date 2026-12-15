@@ -1,18 +1,19 @@
 import datetime
 import time
-from typing import Literal
 
 import discord
 from discord import app_commands
 from discord.ext import commands
 
 from economy import achievements as ach_mod
+from economy import features
 from economy import config, settings
 from economy.achievement_render import CategorySummary, Entry, render_board, render_list, render_unlock, run
-from economy.achievements import ACHIEVEMENT_MAP, ACHIEVEMENTS, CATEGORIES, CATEGORY_MAP, MANUAL_ACHIEVEMENTS
+from economy.achievements import ACHIEVEMENT_MAP, ACHIEVEMENTS, CATEGORIES, CATEGORY_MAP, EPIC, HUGE, MANUAL_ACHIEVEMENTS, SMALL
 from economy.db import EconomyDB
 from economy.emojis import e, pe
 from economy.profile import resolve_equipment
+from economy.sticky import sticky_panel
 
 PAGE_SIZE = 6
 JST = datetime.timezone(datetime.timedelta(hours=9))
@@ -220,6 +221,58 @@ class AchievementApproveButton(discord.ui.DynamicItem[discord.ui.Button], templa
 # ==========================================
 # 🏆 Achievement Cog
 # ==========================================
+# ==========================================
+# 実績の案内パネル（FP の案内パネルと同じ作り）
+# ==========================================
+class AchievementPanelView(discord.ui.View):
+    def __init__(self):
+        super().__init__(timeout=None)
+        self.board_button.emoji = pe("trophy")
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return not await features.deny(interaction, "achievements")
+
+    @discord.ui.button(label="自分の達成状況を見る", style=discord.ButtonStyle.secondary, custom_id="achievement_panel:board")
+    async def board_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        cog = interaction.client.get_cog("AchievementCog")
+        if not interaction.guild or not cog:
+            return await interaction.response.send_message(f"{e('cross')}サーバー内でのみ使用できます。", ephemeral=True)
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        await cog.check(interaction.user, None, force=True)
+        view = QuestBoardView(interaction.user, interaction.user, await build_entries(interaction.user))
+        content, file = await view.render()
+        view.message = await interaction.followup.send(content=content, file=file, view=view, ephemeral=True, wait=True)
+
+
+def achievement_panel_embed() -> discord.Embed:
+    p = config.POINT_EMOJI
+    secret = sum(a.secret for a in ACHIEVEMENTS)
+    titles = sum(1 for a in ACHIEVEMENTS if a.reward_title)
+    kinds = " ・ ".join(f"{c.emoji} {c.name}" for c in CATEGORIES)
+    return discord.Embed(
+        description=(
+            f"## {e('trophy')}実績（クエスト）\n"
+            f"サーバーでの活動に応じて **実績** が解除されます。全部で **{len(ACHIEVEMENTS)}個**。\n"
+            "`/achievement` でクエストボード（達成状況とあと少しの実績）を見られます。\n\n"
+            "### 実績の種類\n"
+            f"{kinds}\n\n"
+            f"### {e('gift')}解除の報酬\n"
+            f"- **FP と XP** がもらえます（{SMALL[0]:,}〜{EPIC[0]:,} {p}、難しい実績ほど多い）\n"
+            f"- **称号** がもらえる実績もあります（{titles}個）。プロフィールカードに付けられます\n\n"
+            "### ちょっと特別な実績\n"
+            f"- **シークレット**（{secret}個）… 条件は秘密。ヒントだけ見えます\n"
+            f"- **運営の承認**（{len(MANUAL_ACHIEVEMENTS)}個）… イベントへの参加や画像の投稿を、運営が確認して解除します\n\n"
+            f"-# 特大の報酬（{HUGE[0]:,} {p} 以上）がもらえる実績もあります。いろいろ挑戦してみよう！"
+        ),
+        color=discord.Color.default()
+    )
+
+
+@sticky_panel("achievement_panel", "実績の案内パネル")
+async def build_achievement_panel(bot, channel):
+    return {"embed": achievement_panel_embed(), "view": AchievementPanelView()}
+
+
 class AchievementCog(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
@@ -228,6 +281,8 @@ class AchievementCog(commands.Cog):
     # --- 判定と通知 ---
     async def check(self, member, channel=None, force=False):
         if not isinstance(member, discord.Member) or member.bot:
+            return []
+        if not await features.is_on(member.guild.id, "achievements"):
             return []
         key = (member.guild.id, member.id)
         now = time.monotonic()
@@ -279,7 +334,7 @@ class AchievementCog(commands.Cog):
     # --- シークレット・画像投稿の承認 ---
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message):
-        if message.author.bot or not message.guild:
+        if message.author.bot or not message.guild or not await features.is_on(message.guild.id, "achievements"):
             return
         hour = datetime.datetime.now(JST).hour
         secret = "night_owl" if 3 <= hour < 5 else "early_bird" if 5 <= hour < 7 else None
@@ -318,37 +373,9 @@ class AchievementCog(commands.Cog):
         content, file = await view.render()
         view.message = await interaction.followup.send(content=content, file=file, view=view, wait=True)
 
-    @app_commands.command(name="quest", description="クエストボードを表示します（/achievement と同じ）")
-    @app_commands.describe(member="確認したいメンバー（空欄で自分）")
-    async def quest_alias(self, interaction: discord.Interaction, member: discord.Member = None):
-        await self.achievement_cmd.callback(self, interaction, member)
-
-    @app_commands.command(name="achievement_notify", description="[管理者] 実績解除の通知を送るチャンネルを設定します")
-    @app_commands.describe(mode="通知の送り先", channel="mode が「指定チャンネル」のときの送信先")
-    @app_commands.default_permissions(administrator=True)
-    async def achievement_notify(self, interaction: discord.Interaction,
-                                 mode: Literal["達成したチャンネル", "指定チャンネル", "通知しない"],
-                                 channel: discord.TextChannel = None):
-        mode_value = {"達成したチャンネル": "same", "指定チャンネル": "channel", "通知しない": "off"}[mode]
-        if mode_value == "channel" and not channel:
-            return await interaction.response.send_message(f"{e('cross')}送信先のチャンネルを指定してください。", ephemeral=True)
-        await EconomyDB.set_notify_mode(interaction.guild_id, "achievement", mode_value, channel.id if channel else None)
-        where = channel.mention if mode_value == "channel" else mode
-        await interaction.response.send_message(f"{e('check')}実績解除の通知: {where}", ephemeral=True)
-
-    @app_commands.command(name="achievement_grant", description="[管理者] 運営承認の実績を解除します（報酬も付与）")
-    @app_commands.describe(member="対象メンバー", achievement="解除する実績")
-    @app_commands.choices(achievement=[app_commands.Choice(name=a.name, value=a.id) for a in MANUAL_ACHIEVEMENTS])
-    @app_commands.default_permissions(administrator=True)
-    async def achievement_grant(self, interaction: discord.Interaction, member: discord.Member, achievement: app_commands.Choice[str]):
-        await interaction.response.defer(ephemeral=True)
-        result = await self.grant_and_announce(member, ACHIEVEMENT_MAP[achievement.value], interaction.channel)
-        if result:
-            await EconomyDB.log_admin(interaction.guild_id, interaction.user.id, member.id, "実績", f"実績「{achievement.name}」を付与")
-        msg = f"{e('check')}{member.mention} の **{achievement.name}** を解除しました。" if result else f"{e('alert')}すでに解除済みです。"
-        await interaction.followup.send(msg, ephemeral=True)
 
 
 async def setup(bot):
     await bot.add_cog(AchievementCog(bot))
     bot.add_dynamic_items(AchievementApproveButton)
+    bot.add_view(AchievementPanelView())

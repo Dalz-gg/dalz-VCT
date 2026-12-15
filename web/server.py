@@ -21,7 +21,8 @@ from aiohttp import web
 from PIL import Image
 
 from economy import achievements as ach_mod
-from economy import config, member_admin, rank_roles, shop_admin
+from economy import config, features, member_admin, rank_roles, shop_admin
+from economy import polls as PL
 from economy.member_actions import ledger_label
 from economy import compose
 from economy import settings as bot_settings
@@ -31,7 +32,9 @@ from economy.emoji_art import ICON_VERSION, ICONS, render_icon
 from economy.profile import build_profile_card
 from economy.shop_admin import render_thumb
 from economy.sticky import PANELS
+from web.member_api import MY_PREFIX, MemberAPI
 from web.site_api import SITE_PREFIX, SiteAPI
+from economy import card_art
 
 STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
 DISCORD_API = "https://discord.com/api/v10"
@@ -40,7 +43,7 @@ STATE_COOKIE = "dz_state"
 SESSION_SECONDS = 30 * 24 * 3600
 SESSIONS_PATH = os.path.join(config.DATA_DIR, "dashboard_sessions.json")  # 再起動してもログインを保つ（Git には入れない）
 NOTIFY_MODES = ("same", "channel", "off")
-PANEL_KINDS = ("command_guide", "wallet_panel")  # 画面から置けるピン止めパネル（wallet_panel は FPの案内パネル。種類名は互換のため。自己紹介は専用の設定から）
+PANEL_KINDS = ("command_guide", "wallet_panel", "level_panel", "achievement_panel")  # 画面から置けるピン止めパネル（wallet_panel は FPの案内パネル。種類名は互換のため。自己紹介は専用の設定から）
 MEMBER_SORTS = ("xp", "dp", "messages", "reactions", "vc_seconds", "achievements", "joined")
 PAGE_SIZE = 50
 VIA = "（Web）"
@@ -146,6 +149,7 @@ class Dashboard:
             web.get("/logout", self.logout),
             web.get("/icons/{key}.png", self.icon),
             web.get("/font.ttf", self.font),
+            web.get("/cards/{key}.png", self.card_image),
             web.get("/api/me", self.me),
             web.get("/api/guilds/{gid}", self.guild_overview),
             web.post("/api/guilds/{gid}/notify", self.set_notify),
@@ -154,6 +158,15 @@ class Dashboard:
             web.post("/api/guilds/{gid}/intro", self.set_intro),
             web.post("/api/guilds/{gid}/panels", self.add_panel),
             web.post("/api/guilds/{gid}/bot-settings", self.set_bot_setting),
+            web.post("/api/guilds/{gid}/features", self.set_feature),
+            web.patch("/api/guilds/{gid}/bot-profile", self.set_bot_profile),
+            web.post("/api/guilds/{gid}/bot-profile/avatar", self.set_bot_avatar),
+            web.post("/api/guilds/{gid}/points", self.bulk_points),
+            web.post("/api/guilds/{gid}/reset-server", self.reset_server),
+            web.get("/api/guilds/{gid}/polls", self.list_polls),
+            web.post("/api/guilds/{gid}/polls", self.create_poll),
+            web.post("/api/guilds/{gid}/polls/{pid}/close", self.close_poll),
+            web.delete("/api/guilds/{gid}/polls/{pid}", self.delete_poll),
             web.post("/api/guilds/{gid}/rank-roles", self.create_rank_roles),
             web.get("/api/guilds/{gid}/posts", self.list_posts),
             web.post("/api/guilds/{gid}/posts", self.save_post),
@@ -191,6 +204,10 @@ class Dashboard:
         # ファンサイト用のメンバーAPI（認証は SITE_API_SECRET。web/site_api.py）
         self.site = SiteAPI(bot)
         app.add_subapp(SITE_PREFIX, self.site.app)
+        # マイページ用のAPI（サーバー管理の権限が無いメンバー。中身はサイト用と同じ。web/member_api.py）
+        self.my = MemberAPI(bot)
+        app.add_subapp(MY_PREFIX, self.my.app)
+        self.card_cache = {}
         self.app = app
 
     # ==========================================
@@ -212,6 +229,7 @@ class Dashboard:
     @web.middleware
     async def guard(self, request: web.Request, handler):
         # ファンサイト用API（/api/site/v1/...）はログインではなく秘密の値で確かめる（SiteAPI.guard）
+        # マイページ用API（/api/my/...）はここでログインを確かめ、本人は MemberAPI が request["user"] から決める
         if request.path.startswith("/api/") and not request.path.startswith(SITE_PREFIX + "/"):
             request["user"] = self.session_user(request)
             if not request["user"]:
@@ -255,7 +273,7 @@ class Dashboard:
 
     def member_of(self, request, admin=False) -> tuple:
         """URLのサーバーと、そこでの自分（サーバー管理権限がなければ403）。
-        admin=True はメンバーデータの書き換えなど、/data と同じく「管理者」権限が要る操作"""
+        admin=True はメンバーデータの書き換えなど、「管理者」権限が要る操作"""
         try:
             guild = self.bot.get_guild(int(request.match_info["gid"]))
         except ValueError:
@@ -354,6 +372,16 @@ class Dashboard:
             self.icon_cache[key] = await asyncio.to_thread(render_icon, key)
         return web.Response(body=self.icon_cache[key], content_type="image/png", headers=headers)
 
+    async def card_image(self, request):
+        """トランプの絵（マイページのブラックジャック。Discord の絵文字と同じ絵）"""
+        key = f"card_{request.match_info['key']}"
+        if key not in card_art.KEYS:
+            raise web.HTTPNotFound()
+        if key not in self.card_cache:
+            self.card_cache[key] = await asyncio.to_thread(card_art.render_card, key)
+        return web.Response(body=self.card_cache[key], content_type="image/png",
+                            headers={"Cache-Control": "public, max-age=86400", "ETag": f'"card-{card_art.CARD_VERSION}"'})
+
     async def font(self, request):
         return web.FileResponse(config.DEFAULT_FONT_PATH, headers={"Cache-Control": "public, max-age=86400"})
 
@@ -365,9 +393,14 @@ class Dashboard:
         guilds = []
         for guild in self.bot.guilds:
             member = guild.get_member(int(user["id"]))
-            if member and member.guild_permissions.manage_guild:
-                guilds.append({"id": str(guild.id), "name": guild.name, "icon": guild.icon.url if guild.icon else None,
-                               "admin": member.guild_permissions.administrator})
+            if not member:
+                continue
+            # manage = サーバー管理の権限あり（今までの管理画面）。無い人はマイページ
+            manage = member.guild_permissions.manage_guild
+            guilds.append({"id": str(guild.id), "name": guild.name, "icon": guild.icon.url if guild.icon else None,
+                           "admin": member.guild_permissions.administrator, "manage": manage,
+                           "features": None if manage else {k: await features.is_on(guild.id, k) for k in features.FEATURES}})
+        guilds.sort(key=lambda g: not g["manage"])  # 管理できるサーバーを先に
         return ok(user=user, guilds=guilds, kinds=config.ITEM_KINDS, brand=config.BRAND_NAME, icon_version=ICON_VERSION)
 
     async def guild_overview(self, request):
@@ -398,7 +431,213 @@ class Dashboard:
             panels=panels,
             bot_settings=await self.bot_settings_json(guild),
             vct_notify=await self.vct_notify_json(guild),
+            features=await features.states(guild.id),
+            bot_profile=self.bot_profile_json(guild),
+            resets=[{"key": k, "label": label} for k, (label, _) in RESET_PARTS.items()],
         )
+
+    # ==========================================
+    # API: 機能の ON/OFF・BOTの見た目（サーバーごと）
+    # ==========================================
+    async def set_feature(self, request):
+        guild, member = self.member_of(request)
+        body = await request.json()
+        key = body.get("key")
+        if key not in features.FEATURES or not isinstance(body.get("enabled"), bool):
+            raise _http_error(400, "設定の内容が正しくありません。")
+        await features.set_enabled(guild.id, key, body["enabled"])
+        label = features.FEATURES[key].label
+        state = "ON" if body["enabled"] else "OFF"
+        await self.log(guild, member, "設定", f"機能「{label}」: {state}")
+        return ok(features=await features.states(guild.id), message=f"「{label}」を {state} にしました。")
+
+    def bot_profile_json(self, guild) -> dict:
+        me = guild.me
+        user = getattr(self.bot, "user", None)
+        return {
+            "name": me.display_name, "nick": getattr(me, "nick", None) or "",
+            "default_name": (user.global_name or user.name) if user else me.display_name,
+            "avatar": me.display_avatar.url, "custom_avatar": getattr(me, "guild_avatar", None) is not None,
+            "default_avatar": user.display_avatar.url if user else me.display_avatar.url,
+            "can_nick": getattr(me.guild_permissions, "change_nickname", False),
+        }
+
+    async def _edit_me(self, guild, member, **changes):
+        try:
+            return await guild.me.edit(**changes, reason=f"Webダッシュボードから変更（{member}）")
+        except TypeError:  # discord.py が古い（2.7 より前）とアイコンを変えられない
+            raise _http_error(400, "BOTの部品が古いため変更できません。Portainer で dalz-bot を Restart してから試してください。")
+        except discord.Forbidden:
+            if "nick" in changes:
+                raise _http_error(400, "BOTに「ニックネームの変更」の権限がありません。Discordの「サーバー設定 → ロール」で、BOTのロールに付けてください。")
+            raise _http_error(400, "Discordに変更を断られました。BOTの権限を確認してください。")
+        except discord.HTTPException as err:
+            raise _http_error(400, f"変更できませんでした（{err.text or err.status}）。少し時間をおいて試してください。")
+
+    async def set_bot_profile(self, request):
+        """このサーバーでのBOTの名前（ニックネーム）。空にすると元の名前に戻す"""
+        guild, member = self.member_of(request)
+        body = await request.json()
+        nick = str(body.get("nick") or "").strip()
+        if len(nick) > 32:
+            raise _http_error(400, "名前は32文字までです。")
+        await self._edit_me(guild, member, nick=nick or None)
+        shown = nick or "元の名前"
+        await self.log(guild, member, "BOTの見た目", f"名前: {shown}")
+        return ok(bot_profile=self.bot_profile_json(guild), message=f"このサーバーでのBOTの名前を「{shown}」にしました。")
+
+    async def set_bot_avatar(self, request):
+        """このサーバーでのBOTのアイコン（remove=1 で元のアイコンに戻す）"""
+        guild, member = self.member_of(request)
+        form = await request.post()
+        if form.get("remove") == "1":
+            new = await self._edit_me(guild, member, avatar=None)
+            await self.log(guild, member, "BOTの見た目", "アイコンを元に戻す")
+            message = "BOTのアイコンを元に戻しました。"
+        else:
+            upload = form.get("file")
+            if not isinstance(upload, web.FileField):
+                raise _http_error(400, "画像を選んでください。")
+            data = upload.file.read(10 * 1024 * 1024 + 1)
+            if len(data) > 10 * 1024 * 1024:
+                raise _http_error(400, "画像は10MBまでです。")
+            try:
+                fmt = Image.open(BytesIO(data)).format
+            except Exception:
+                fmt = None
+            if fmt not in ("PNG", "JPEG", "GIF"):
+                raise _http_error(400, "PNG・JPEG・GIF の画像を選んでください。")
+            new = await self._edit_me(guild, member, avatar=data)
+            await self.log(guild, member, "BOTの見た目", "アイコンを変更")
+            message = "このサーバーでのBOTのアイコンを変えました。"
+        profile = self.bot_profile_json(guild)
+        if new is not None:  # キャッシュの更新を待たずに、新しいアイコンを返す
+            profile.update(avatar=new.display_avatar.url, custom_avatar=new.guild_avatar is not None)
+        return ok(bot_profile=profile, message=message)
+
+    # ==========================================
+    # API: 投票
+    # ==========================================
+    def poll_cog(self):
+        cog = self.bot.get_cog("PollCog")
+        if not cog:
+            raise _http_error(400, "投票の機能が読み込まれていません。")
+        return cog
+
+    async def poll_json(self, guild, poll) -> dict:
+        counts, voters = await PL.counts(poll["id"])
+        channel = guild.get_channel(poll["channel_id"]) if poll.get("channel_id") else None
+        return {
+            "id": poll["id"], "title": poll["title"], "description": poll["description"] or "",
+            "status": poll["status"], "closes_at": poll["closes_at"], "max_choices": poll["max_choices"],
+            "hide_results": poll["hide_results"], "created_at": poll["created_at"], "closed_at": poll["closed_at"],
+            "created_by": user_brief(guild, poll["created_by"]) if poll["created_by"] else None,
+            "channel": f"#{channel.name}" if channel else None,
+            "url": f"https://discord.com/channels/{guild.id}/{poll['channel_id']}/{poll['message_id']}" if poll.get("message_id") else None,
+            "voters": voters, "total": sum(counts.values()),
+            "results": [{k: r[k] for k in ("label", "count", "ratio", "leader")} for r in PL.results(poll, counts)],
+        }
+
+    async def poll_of(self, guild, request) -> dict:
+        try:
+            poll = await PL.get(int(request.match_info["pid"]))
+        except ValueError:
+            poll = None
+        if not poll or poll["guild_id"] != str(guild.id):
+            raise _http_error(404, "その投票は見つかりません。")
+        return poll
+
+    async def list_polls(self, request):
+        guild, _ = self.member_of(request)
+        return ok(polls=[await self.poll_json(guild, p) for p in await PL.list_guild(guild.id)])
+
+    async def create_poll(self, request):
+        guild, member = self.member_of(request)
+        body = await request.json()
+        channel = self.channel_of(guild, body.get("channel_id"), (discord.TextChannel,))
+        closes_at = body.get("closes_at")
+        try:
+            closes_at = int(closes_at) if closes_at not in (None, "") else None
+        except (TypeError, ValueError):
+            raise _http_error(400, "締め切りの日時が正しくありません。")
+        options = body.get("options")
+        if not isinstance(options, list):
+            raise _http_error(400, "選択肢を入力してください。")
+        try:
+            poll = await self.poll_cog().create(guild, channel, member, title=body.get("title"), description=body.get("description"),
+                                                options=options, max_choices=body.get("max_choices") or 1,
+                                                closes_at=closes_at, hide_results=bool(body.get("hide_results")))
+        except PL.PollError as err:
+            raise _http_error(400, str(err))
+        await self.log(guild, member, "投票", f"「{poll['title']}」を #{channel.name} に投稿")
+        return ok(poll=await self.poll_json(guild, poll), message=f"投票を #{channel.name} に投稿しました。")
+
+    async def close_poll(self, request):
+        guild, member = self.member_of(request)
+        poll = await self.poll_of(guild, request)
+        if not await self.poll_cog().close_one(poll["id"]):
+            raise _http_error(400, "この投票はもう締め切られています。")
+        await self.log(guild, member, "投票", f"「{poll['title']}」を締め切り")
+        return ok(poll=await self.poll_json(guild, await PL.get(poll["id"])), message="締め切りました。")
+
+    async def delete_poll(self, request):
+        guild, member = self.member_of(request)
+        poll = await self.poll_of(guild, request)
+        await self.poll_cog().delete_one(poll["id"])
+        await self.log(guild, member, "投票", f"「{poll['title']}」を削除")
+        return ok(message="投票を削除しました（パネルのメッセージも消しました）。")
+
+    # ==========================================
+    # API: FP・XP のまとめて操作・サーバー全員のリセット
+    # ==========================================
+    async def bulk_points(self, request):
+        guild, admin = self.member_of(request, admin=True)
+        body = await request.json()
+        kind, mode, target = body.get("kind"), body.get("mode"), body.get("target")
+        if kind not in member_admin.POINT_KINDS or mode not in member_admin.POINT_MODES or (kind == "xp" and mode == "set"):
+            raise _http_error(400, "操作を選んでください。")
+        try:
+            amount = int(str(body.get("amount")).replace(",", ""))
+        except ValueError:
+            raise _http_error(400, "数字を入力してください。")
+        if amount < (0 if mode == "set" else 1) or amount > member_admin.MAX_POINTS:
+            raise _http_error(400, f"{'0' if mode == 'set' else '1'}〜{member_admin.MAX_POINTS:,} の数字を入力してください。")
+        target_id = None
+        if target == "all":
+            targets, label = [m for m in guild.members if not m.bot], "全員"
+        elif target == "role":
+            try:
+                role = guild.get_role(int(body.get("target_id")))
+            except (TypeError, ValueError):
+                role = None
+            if role is None or role.is_default():
+                raise _http_error(400, "ロールを選んでください。")
+            targets, label = [m for m in role.members if not m.bot], f"ロール {role.name}"
+        elif target == "member":
+            try:
+                one = guild.get_member(int(body.get("target_id")))
+            except (TypeError, ValueError):
+                one = None
+            if one is None or one.bot:
+                raise _http_error(404, "メンバーが見つかりません（サーバーを抜けた可能性があります）。")
+            targets, label, target_id = [one], one.display_name, one.id
+        else:
+            raise _http_error(400, "対象を選んでください。")
+        if not targets:
+            raise _http_error(400, "対象のメンバーがいません。")
+        detail = await member_admin.bulk_points(self.bot, guild, admin, targets, kind, mode, amount, label, target_id, via=VIA)
+        return ok(message=f"{detail}しました。")
+
+    async def reset_server(self, request):
+        guild, admin = self.member_of(request, admin=True)
+        body = await request.json()
+        part = body.get("part")
+        if part not in RESET_PARTS:
+            raise _http_error(400, "リセットする項目を選んでください。")
+        if str(body.get("confirm") or "").strip() != "リセット":
+            raise _http_error(400, "確認のため「リセット」と入力してください。")
+        detail = await member_admin.reset_server(guild, admin, part, via=VIA)
+        return ok(message=f"サーバー全員の{detail}しました。")
 
     async def vct_notify_json(self, guild) -> dict | None:
         """VCT の自動お知らせ（ニュース・試合開始・試合結果）の投稿先。VCT の機能が無いときは None"""
@@ -417,7 +656,7 @@ class Dashboard:
         return out
 
     async def bot_settings_json(self, guild) -> dict:
-        """/settings と同じ項目（ページごと）と、選べる候補"""
+        """BOTの設定の項目（ページごと）と、選べる候補"""
         values = await bot_settings.overrides(guild.id)
 
         def found(kind, value):
@@ -506,7 +745,7 @@ class Dashboard:
         return cog
 
     async def set_vct_notify(self, request):
-        """VCT の自動お知らせの投稿先を決める（channel_id が空なら止める）。/vct notify と同じ設定"""
+        """VCT の自動お知らせの投稿先を決める（channel_id が空なら止める）"""
         guild, member = self.member_of(request)
         body = await request.json()
         kind = body.get("kind")

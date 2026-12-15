@@ -325,7 +325,8 @@ class BuilderCog(commands.Cog):
                 val = interaction.data.get("values")[0]
                 await interaction.response.send_message(f"✅ 「{val}」を選択しました！", ephemeral=True)
 
-    @app_commands.command(name="announce_build", description="[管理者] ダッシュボードを操作して究極のアナウンスを作成します")
+    @app_commands.command(name="announce_build", description="【管理者】パネルを操作してアナウンスを作成します")
+    @app_commands.default_permissions(administrator=True)
     @app_commands.checks.has_permissions(administrator=True)
     async def announce_build(self, interaction: discord.Interaction):
         view = AnnounceBuilderView(self.bot, target_channel=interaction.channel)

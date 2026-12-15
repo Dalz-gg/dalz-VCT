@@ -113,7 +113,7 @@ class PanelCog(commands.Cog):
         print(f"[Panel] {count} 個のパネルを復旧しました。")
 
     # --- パネル作成コマンド ---
-    @app_commands.command(name="panel_create", description="再起動に対応したロールパネルを作成します")
+    @app_commands.command(name="panel_create", description="【管理者】再起動しても使えるロールパネルを作成します")
     @app_commands.describe(
         title="タイトル", description="本文（/n で改行）", 
         role_ids="ロールID/メンション（カンマ区切り）", labels="ボタン文字（カンマ区切り）",
@@ -176,7 +176,7 @@ class PanelCog(commands.Cog):
             await interaction.followup.send(f"❌ エラーが発生しました: {e}", ephemeral=True)
 
     # --- パネル編集コマンド ---
-    @app_commands.command(name="panel_edit", description="既存のパネルの内容やボタンを編集します")
+    @app_commands.command(name="panel_edit", description="【管理者】既存のロールパネルの内容やボタンを編集します")
     @app_commands.describe(message_id="編集したいパネルのメッセージID", title="タイトル", description="本文", 
                            role_ids="ロールID列", labels="ラベル列", color="色", help="役職確認ボタン（🔍）の有無", image="画像")
     @app_commands.default_permissions(administrator=True)

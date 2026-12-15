@@ -5,6 +5,7 @@ import os
 import discord
 
 from economy import config
+from economy import card_art
 from economy.emoji_art import ICON_VERSION, ICONS, render_icon
 
 PREFIX = "dz_"
@@ -61,6 +62,22 @@ async def sync(client: discord.Client):
         if not emoji:
             emoji = await client.create_application_emoji(name=name, image=render_icon(key))
             state[name] = ICON_VERSION
+        _emojis[key] = emoji
+    for key in card_art.KEYS:  # トランプ（ブラックジャック）
+        name = PREFIX + key
+        version = f"card{card_art.CARD_VERSION}"
+        emoji = existing.get(name)
+        if emoji and state.get(name) != version:
+            await emoji.delete()
+            emoji = None
+        if not emoji:
+            try:
+                emoji = await client.create_application_emoji(name=name, image=card_art.render_card(key))
+            except discord.HTTPException as err:
+                print(f"[emoji] {key} を登録できませんでした: {err}")
+                continue
+            state[name] = version
+            _save_state(state)  # 途中で止まっても、登録できた分は次の起動で作り直さない
         _emojis[key] = emoji
     for key, (path, version) in FILE_EMOJIS.items():
         name = PREFIX + key

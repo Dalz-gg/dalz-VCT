@@ -237,7 +237,8 @@ class ValoFullRecruit(commands.Cog):
                 await msg.edit(embed=new_embed, view=view)
         except: pass
 
-    @app_commands.command(name="setup_valo_full", description="[管理者] ワンクリック版VALORANTフルパ募集パネルを設置")
+    @app_commands.command(name="setup_valo_full", description="【管理者】ワンクリック版VALORANTフルパ募集パネルを設置します")
+    @app_commands.default_permissions(administrator=True)
     @app_commands.checks.has_permissions(administrator=True)
     async def setup_panel(self, interaction: discord.Interaction):
         await interaction.response.send_message("フルパ募集パネルを設置します...", ephemeral=True)

@@ -223,19 +223,22 @@ class VCSystem(commands.Cog):
         self.bot = bot
         self.lock = asyncio.Lock()
 
-    @app_commands.command(name="vc_setup_hub", description="Hub VC設定")
+    @app_commands.command(name="vc_setup_hub", description="【管理者】通話募集のハブVCを設定します")
+    @app_commands.default_permissions(administrator=True)
     @app_commands.checks.has_permissions(administrator=True)
     async def setup_hub(self, interaction: discord.Interaction, channel: discord.VoiceChannel):
         config = load_config(); config["hub_vc_id"] = channel.id; save_config(config)
         await interaction.response.send_message(f"{em('check')}{channel.mention} をHubに設定しました。", ephemeral=True)
 
-    @app_commands.command(name="vc_setup_category", description="作成先カテゴリー設定")
+    @app_commands.command(name="vc_setup_category", description="【管理者】通話募集のVCを作るカテゴリーを設定します")
+    @app_commands.default_permissions(administrator=True)
     @app_commands.checks.has_permissions(administrator=True)
     async def setup_category(self, interaction: discord.Interaction, category: discord.CategoryChannel):
         config = load_config(); config["category_id"] = category.id; save_config(config)
         await interaction.response.send_message(f"{em('check')}カテゴリーを {category.name} に設定しました。", ephemeral=True)
 
-    @app_commands.command(name="vc_setup_admin", description="V2仕様のダッシュボードを設置")
+    @app_commands.command(name="vc_setup_admin", description="【管理者】通話募集（V2）の管理パネルを設置します")
+    @app_commands.default_permissions(administrator=True)
     @app_commands.checks.has_permissions(administrator=True)
     async def setup_admin(self, interaction: discord.Interaction):
         await interaction.response.defer()
@@ -287,13 +290,15 @@ class VCSystem(commands.Cog):
         except Exception as e:
             await interaction.followup.send(f"{em('cross')}ダッシュボードの設置中にエラーが発生しました:\n```py\n{e}\n```", ephemeral=True)
 
-    @app_commands.command(name="vc_setup_recruit_role", description="募集時メンションロール設定")
+    @app_commands.command(name="vc_setup_recruit_role", description="【管理者】通話募集でメンションするロールを設定します")
+    @app_commands.default_permissions(administrator=True)
     @app_commands.checks.has_permissions(administrator=True)
     async def setup_recruit_role(self, interaction: discord.Interaction, role: discord.Role):
         config = load_config(); config["recruit_role_id"] = role.id; save_config(config)
         await interaction.response.send_message(f"{em('check')}ロールを {role.mention} に設定しました。", ephemeral=True)
 
-    @app_commands.command(name="vc_setup_recruit_panel", description="募集パネル設置")
+    @app_commands.command(name="vc_setup_recruit_panel", description="【管理者】通話募集パネルを設置します")
+    @app_commands.default_permissions(administrator=True)
     @app_commands.checks.has_permissions(administrator=True)
     async def setup_recruit_panel(self, interaction: discord.Interaction):
         embed = discord.Embed(title=f"{em('megaphone')}通話メンバー募集中", description="ボタンを押すとタイトルを入力してメンバーを募集します。", color=discord.Color.blue())

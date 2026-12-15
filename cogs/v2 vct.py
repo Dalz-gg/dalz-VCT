@@ -239,7 +239,8 @@ class ValoEsportsCog(commands.Cog):
     async def cog_load(self):
         self.bot.add_view(ValoAdminPanelView())
 
-    @app_commands.command(name="setup_valo_panel", description="[管理者] VALORANT記事制作用の常設ダッシュボードを設置します")
+    @app_commands.command(name="setup_valo_panel", description="【管理者】VALORANT記事制作用の常設ダッシュボードを設置します")
+    @app_commands.default_permissions(administrator=True)
     @app_commands.checks.has_permissions(administrator=True)
     async def setup_valo_panel(self, interaction: discord.Interaction):
         embed = discord.Embed(

@@ -145,7 +145,8 @@ class WelcomeCog(commands.Cog):
                 f"> -# {join_count}人目の参加者です。"
             )
 
-    @app_commands.command(name="setup_welcome", description="[管理者] ウェルカムメッセージを送信するチャンネルを設定します")
+    @app_commands.command(name="setup_welcome", description="【管理者】ウェルカムメッセージを送信するチャンネルを設定します")
+    @app_commands.default_permissions(administrator=True)
     @app_commands.checks.has_permissions(administrator=True)
     async def setup_welcome(self, interaction: discord.Interaction, channel: discord.TextChannel):
         """ウェルカムチャンネルの設定コマンド"""
