@@ -44,7 +44,7 @@ class ReactionManager(commands.Cog):
     # ==========================================
     # 1. サーバーに新しい絵文字を追加する機能
     # ==========================================
-    @app_commands.command(name="add_emoji", description="[管理者] 画像ファイルや他の絵文字からサーバーに新しい絵文字を追加します")
+    @app_commands.command(name="add_emoji", description="【管理者】画像ファイルや他の絵文字からサーバーに新しい絵文字を追加します")
     @app_commands.describe(
         name="追加する絵文字の登録名（英数字・アンダーバー）",
         attachment="絵文字にする画像ファイル（こちらか emoji_str のどちらかを指定）",
@@ -98,7 +98,7 @@ class ReactionManager(commands.Cog):
     # ==========================================
     # 2. 任意のメッセージにリアクションを追加する機能
     # ==========================================
-    @app_commands.command(name="add_reaction", description="[管理者] 指定したメッセージに絵文字でリアクションします")
+    @app_commands.command(name="add_reaction", description="【管理者】指定したメッセージに絵文字でリアクションします")
     @app_commands.describe(message_id="リアクションを付けるメッセージのID", emoji="追加する絵文字")
     @app_commands.default_permissions(administrator=True)
     async def add_reaction(self, interaction: discord.Interaction, message_id: str, emoji: str):
@@ -122,7 +122,7 @@ class ReactionManager(commands.Cog):
     # ==========================================
     # 3. 自動リアクションの設定・解除機能
     # ==========================================
-    @app_commands.command(name="auto_reaction_set", description="[管理者] チャンネルに自動でリアクションする絵文字を設定します")
+    @app_commands.command(name="auto_reaction_set", description="【管理者】チャンネルに自動でリアクションする絵文字を設定します")
     @app_commands.describe(channel="設定するチャンネル", emojis="自動付与する絵文字（複数の場合はスペースで区切ってください）")
     @app_commands.default_permissions(administrator=True)
     async def auto_reaction_set(self, interaction: discord.Interaction, channel: discord.TextChannel, emojis: str):
@@ -136,7 +136,7 @@ class ReactionManager(commands.Cog):
         emoji_str = " ".join(emoji_list)
         await interaction.response.send_message(f"✅ {channel.mention} で送信されたメッセージに自動で {emoji_str} をリアクションするように設定しました。", ephemeral=True)
 
-    @app_commands.command(name="auto_reaction_remove", description="[管理者] チャンネルの自動リアクション設定を解除します")
+    @app_commands.command(name="auto_reaction_remove", description="【管理者】チャンネルの自動リアクション設定を解除します")
     @app_commands.describe(channel="設定を解除するチャンネル")
     @app_commands.default_permissions(administrator=True)
     async def auto_reaction_remove(self, interaction: discord.Interaction, channel: discord.TextChannel):

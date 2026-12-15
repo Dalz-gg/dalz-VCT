@@ -18,7 +18,7 @@ PANEL_CONFIG_PATH = "data/panel_config.json"
 RECRUIT_HISTORY_PATH = "data/recruit_history.json"
 EMOJI_CONFIG_PATH = "data/rank_emojis.json"
 
-# VALORANT専用VCを作成するカテゴリーは /settings category valo_vc_category で変えられる
+# VALORANT専用VCを作成するカテゴリーは Web ダッシュボードの「BOTの設定」で変えられる
 
 # 英語のランク名を日本語に変換する辞書
 TRANS_JP = {
@@ -184,14 +184,16 @@ class RankRecruit(commands.Cog):
                 await msg.edit(embed=new_embed, attachments=file_objs, view=None)
         except: pass
 
-    @app_commands.command(name="setup_rank_recruit", description="ランク募集パネルを設置")
+    @app_commands.command(name="setup_rank_recruit", description="【管理者】ランク募集パネルを設置します")
+    @app_commands.default_permissions(administrator=True)
     async def setup_panel(self, interaction: discord.Interaction):
         await interaction.response.send_message("設置を開始します...", ephemeral=True)
         self.panel_channel_id = interaction.channel_id
         await self.move_setup_panel(interaction.channel)
         await interaction.edit_original_response(content="設置完了しました！")
 
-    @app_commands.command(name="setup_mention_roles", description="[管理者] メンション用ロールを設定します（最大10個）")
+    @app_commands.command(name="setup_mention_roles", description="【管理者】メンション用ロールを設定します（最大10個）")
+    @app_commands.default_permissions(administrator=True)
     @app_commands.checks.has_permissions(administrator=True)
     async def setup_mentions(self, interaction: discord.Interaction, name1: str, role1: discord.Role, name2: str=None, role2: discord.Role=None, name3: str=None, role3: discord.Role=None, name4: str=None, role4: discord.Role=None, name5: str=None, role5: discord.Role=None, name6: str=None, role6: discord.Role=None, name7: str=None, role7: discord.Role=None, name8: str=None, role8: discord.Role=None, name9: str=None, role9: discord.Role=None, name10: str=None, role10: discord.Role=None):
         config = {name1: role1.id}

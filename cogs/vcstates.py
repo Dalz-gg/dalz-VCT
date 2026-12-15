@@ -237,7 +237,8 @@ class VCManager(commands.Cog):
                     try: await before.channel.edit(status=None)
                     except: pass
 
-    @app_commands.command(name="setup_vc_notification", description="VC通知設定")
+    @app_commands.command(name="setup_vc_notification", description="【管理者】VCの開始・終了の通知を設定します")
+    @app_commands.default_permissions(administrator=True)
     @app_commands.checks.has_permissions(administrator=True)
     async def setup_vc(self, interaction: discord.Interaction, category: discord.CategoryChannel, notify_channel: discord.TextChannel):
         guild_id = str(interaction.guild.id)
@@ -252,7 +253,8 @@ class VCManager(commands.Cog):
         self.save_config()
         await interaction.response.send_message(f"{em('check')}設定を保存しました。通知先: {notify_channel.mention}", ephemeral=True)
 
-    @app_commands.command(name="setup_vc_exclusion", description="通知対象外にするVCを設定・解除します")
+    @app_commands.command(name="setup_vc_exclusion", description="【管理者】通知対象外にするVCを設定・解除します")
+    @app_commands.default_permissions(administrator=True)
     @app_commands.checks.has_permissions(administrator=True)
     async def exclude_vc(self, interaction: discord.Interaction, channel: discord.VoiceChannel):
         guild_id = str(interaction.guild.id)

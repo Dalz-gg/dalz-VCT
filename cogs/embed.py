@@ -95,9 +95,10 @@ class TweetMaker(commands.Cog):
     # ==========================================
     # プロフィール管理コマンド
     # ==========================================
-    tweet_profile = app_commands.Group(name="tweet_profile", description="Webhook送信用のカスタムプロフィール管理")
+    tweet_profile = app_commands.Group(name="tweet_profile", description="【管理者】ツイート用のカスタムプロフィール管理",
+                                      default_permissions=discord.Permissions(administrator=True))
 
-    @tweet_profile.command(name="add", description="Webhook用のカスタムプロフィールを追加します")
+    @tweet_profile.command(name="add", description="【管理者】ツイート用のカスタムプロフィールを追加します")
     @app_commands.describe(name="送信者として表示する名前", icon_url="アイコンのURL")
     async def add_profile(self, interaction: discord.Interaction, name: str, icon_url: str):
         profiles = load_profiles()
@@ -105,7 +106,7 @@ class TweetMaker(commands.Cog):
         save_profiles(profiles)
         await interaction.response.send_message(f"✅ カスタムプロフィール「{name}」を追加・更新しました！", ephemeral=True)
 
-    @tweet_profile.command(name="remove", description="Webhook用のカスタムプロフィールを削除します")
+    @tweet_profile.command(name="remove", description="【管理者】ツイート用のカスタムプロフィールを削除します")
     @app_commands.describe(name="削除するプロフィールの名前")
     async def remove_profile(self, interaction: discord.Interaction, name: str):
         profiles = load_profiles()
@@ -131,7 +132,8 @@ class TweetMaker(commands.Cog):
     # ==========================================
     # メインコマンド群
     # ==========================================
-    @app_commands.command(name="tweet", description="リッチなツイートを作成します。")
+    @app_commands.command(name="tweet", description="【管理者】ツイート風のメッセージを作成します")
+    @app_commands.default_permissions(administrator=True)
     @app_commands.describe(
         mode="送信スタイル",
         msg_content="通常のテキストメッセージ部分（任意 /n で改行）",
@@ -200,7 +202,8 @@ class TweetMaker(commands.Cog):
 
         await interaction.response.send_message(**preview_kwargs)
 
-    @app_commands.command(name="edit_tweet", description="送信済みのツイートを編集します。")
+    @app_commands.command(name="edit_tweet", description="【管理者】送信済みのツイート風メッセージを編集します")
+    @app_commands.default_permissions(administrator=True)
     @app_commands.describe(
         msg_id="編集するメッセージのID",
         msg_content="通常のテキスト部分 (- で削除)",

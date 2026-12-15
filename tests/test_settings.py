@@ -104,15 +104,3 @@ def test_every_kind_has_room_for_choices():
 def test_pages_cover_every_setting():
     keys = [k for _, ks in settings.PAGES for k in ks]
     assert sorted(keys) == sorted(settings.SETTINGS)
-
-
-def test_show_page():
-    from cogs import settings as cog
-
-    g = FakeGuild(channels=[10], roles=[])
-    _, keys = settings.PAGES[0]
-    text = cog.build_page(g, {"bug_report_channel": 10, "vc_log_channel": 11}, keys)
-    assert "<#10>" in text and "<#11>" in text and "未設定" in text
-    assert "見つかりません" not in text and "初期値" not in text
-    for i in range(len(settings.PAGES)):
-        assert len(cog.page_embed(g, {}, i).description) <= 4096

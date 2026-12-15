@@ -1,6 +1,6 @@
 """サーバーごとの設定（チャンネル・ロール・カテゴリ・担当者）。
 
-コードに直接書いていたIDをここに集め、/settings コマンドやWebダッシュボードで変えられるようにした。
+コードに直接書いていたIDをここに集め、Webダッシュボードの「BOTの設定」で変えられるようにした。
 値はすべてサーバーごと。設定していない項目は「未設定」で、その機能は動かない（案内などは出さない）。
 以前からのサーバー（LEGACY_GUILD_ID）だけは、初回にコードに書いていたIDを設定として書き込む。
 """
@@ -66,7 +66,7 @@ RANK_KEYS = {
     "Immortal": "rank_immortal", "Radiant": "rank_radiant",
 }
 
-# /settings show とダッシュボードの表示のまとまり（ページ）
+# ダッシュボードの表示のまとまり（ページ）
 PAGES: list[tuple[str, list[str]]] = [
     ("チャンネル", [k for k, v in SETTINGS.items() if v.kind == "channel"]),
     ("VC・担当者", [k for k, v in SETTINGS.items() if v.kind in ("category", "user")]),

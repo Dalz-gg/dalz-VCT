@@ -1,5 +1,4 @@
 import time
-from typing import Literal
 
 import discord
 from discord import app_commands
@@ -94,8 +93,8 @@ class CardCog(commands.Cog):
     async def cog_unload(self):
         self.vc_tracker.cancel()
 
-    dp_group = app_commands.Group(name="fp", description="管理者用: FP管理コマンド", default_permissions=discord.Permissions(administrator=True))
-    xp_group = app_commands.Group(name="xp", description="管理者用: XP管理コマンド", default_permissions=discord.Permissions(administrator=True))
+    dp_group = app_commands.Group(name="fp", description="【管理者】FPの付与・没収（ロール単位もできます）", default_permissions=discord.Permissions(administrator=True))
+    xp_group = app_commands.Group(name="xp", description="【管理者】XPの付与・没収（ロール単位もできます）", default_permissions=discord.Permissions(administrator=True))
 
     async def _reply_error(self, interaction: discord.Interaction, message: str = None):
         message = message or f"{e('cross')}エラーが発生しました。"
@@ -191,11 +190,6 @@ class CardCog(commands.Cog):
             traceback.print_exc()
             await self._reply_error(interaction, f"{e('cross')}カードの生成に失敗しました: {err}")
 
-    @app_commands.command(name="card", description="プロフィールカードを表示します（/profile と同じ）")
-    @app_commands.describe(member="表示したいメンバー（空欄なら自分）")
-    async def card_alias(self, interaction: discord.Interaction, member: discord.Member = None):
-        await self.profile_cmd.callback(self, interaction, member)
-
     @app_commands.command(name="profile_bio", description="プロフィールカードに表示する一言を設定します")
     @app_commands.describe(text="一言（60文字まで・空欄で削除）")
     async def profile_bio(self, interaction: discord.Interaction, text: app_commands.Range[str, 0, 60] = None):
@@ -264,20 +258,6 @@ class CardCog(commands.Cog):
         embed = discord.Embed(title=f"{e('trophy')}ランキング: {category.name}", description="\n\n".join(lines), color=discord.Color.gold())
         await interaction.followup.send(embed=embed)
 
-    # --- レベルアップ通知設定 ---
-    @app_commands.command(name="levelup_notify", description="[管理者] レベルアップ通知の送り先を設定します")
-    @app_commands.describe(mode="通知の送り先", channel="mode が「指定チャンネル」のときの送信先")
-    @app_commands.default_permissions(administrator=True)
-    async def levelup_notify(self, interaction: discord.Interaction,
-                             mode: Literal["発言したチャンネル", "指定チャンネル", "通知しない"],
-                             channel: discord.TextChannel = None):
-        mode_value = {"発言したチャンネル": "same", "指定チャンネル": "channel", "通知しない": "off"}[mode]
-        if mode_value == "channel" and not channel:
-            return await interaction.response.send_message(f"{e('cross')}送信先のチャンネルを指定してください。", ephemeral=True)
-        await EconomyDB.set_levelup_mode(interaction.guild_id, mode_value, channel.id if channel else None)
-        where = channel.mention if mode_value == "channel" else mode
-        await interaction.response.send_message(f"{e('check')}レベルアップ通知: {where}", ephemeral=True)
-
     # --- FP / XP 管理 ---
     async def _resolve_targets(self, interaction, member, role):
         if member is None and role is None:
@@ -312,17 +292,17 @@ class CardCog(commands.Cog):
         embed.add_field(name="対象人数", value=f"{len(targets)} 人", inline=True)
         await interaction.followup.send(embed=embed)
 
-    @dp_group.command(name="add", description="指定したメンバーまたはロールにFPを付与します")
+    @dp_group.command(name="add", description="【管理者】指定したメンバーまたはロールにFPを付与します")
     @app_commands.describe(amount="付与する量", member="対象のメンバー", role="対象のロール")
     async def dp_add(self, interaction: discord.Interaction, amount: int, member: discord.Member = None, role: discord.Role = None):
         await self._process_dp(interaction, amount, "add", member, role)
 
-    @dp_group.command(name="remove", description="指定したメンバーまたはロールからFPを没収します")
+    @dp_group.command(name="remove", description="【管理者】指定したメンバーまたはロールからFPを没収します")
     @app_commands.describe(amount="没収する量", member="対象のメンバー", role="対象のロール")
     async def dp_remove(self, interaction: discord.Interaction, amount: int, member: discord.Member = None, role: discord.Role = None):
         await self._process_dp(interaction, amount, "remove", member, role)
 
-    @dp_group.command(name="set", description="指定したメンバーまたはロールのFPを指定値に上書きします")
+    @dp_group.command(name="set", description="【管理者】指定したメンバーまたはロールのFPを指定値に上書きします")
     @app_commands.describe(amount="設定する値", member="対象のメンバー", role="対象のロール")
     async def dp_set(self, interaction: discord.Interaction, amount: int, member: discord.Member = None, role: discord.Role = None):
         await self._process_dp(interaction, amount, "set", member, role)
@@ -343,12 +323,12 @@ class CardCog(commands.Cog):
                                   f"{abs(amount):,} XP を{verb}（{'ロール ' + role.name if role else member.display_name}・{len(targets)}人）")
         await interaction.followup.send(f"{e('check')}{(member or role).mention} の XP を **{abs(amount):,}** {verb}しました。（{len(targets)}人）")
 
-    @xp_group.command(name="add", description="指定したメンバーまたはロールにXPを付与します")
+    @xp_group.command(name="add", description="【管理者】指定したメンバーまたはロールにXPを付与します")
     @app_commands.describe(amount="付与する量", member="対象のメンバー", role="対象のロール")
     async def xp_add(self, interaction: discord.Interaction, amount: app_commands.Range[int, 1], member: discord.Member = None, role: discord.Role = None):
         await self._process_xp(interaction, amount, member, role)
 
-    @xp_group.command(name="remove", description="指定したメンバーまたはロールからXPを没収します")
+    @xp_group.command(name="remove", description="【管理者】指定したメンバーまたはロールからXPを没収します")
     @app_commands.describe(amount="没収する量", member="対象のメンバー", role="対象のロール")
     async def xp_remove(self, interaction: discord.Interaction, amount: app_commands.Range[int, 1], member: discord.Member = None, role: discord.Role = None):
         await self._process_xp(interaction, -amount, member, role)

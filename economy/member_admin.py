@@ -1,4 +1,4 @@
-"""運営によるメンバーデータの編集（/data コマンドとWebダッシュボードの両方から使う）。
+"""運営によるメンバーデータの編集（Webダッシュボードから使う）。
 どの操作も運営の操作ログ（admin_log）に残す。"""
 from economy.achievements import ACHIEVEMENT_MAP
 from economy.db import RESET_PARTS, EconomyDB, calculate_level_from_xp, get_base_xp_for_level

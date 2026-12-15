@@ -396,7 +396,7 @@ function settingsPage() {
   ];
 }
 
-// VCT の自動お知らせ（ニュース・試合開始・試合結果）の投稿先。Discord の /vct notify と同じ設定
+// VCT の自動お知らせ（ニュース・試合開始・試合結果）の投稿先
 const VCT_NOTIFY = [
   ["news", "megaphone", "ニュース", "VCT FAN に新しい記事が出たら投稿します（5分ごとに確認）"],
   ["start", "bell", "試合開始", "試合が始まったら投稿します"],
@@ -445,11 +445,11 @@ function vctNotifyCard() {
       el("div", { class: "actions" }, buttons));
   });
   return el("div", { class: "wide-card" }, card("megaphone", "VCT の自動お知らせ",
-    "VCT FAN のニュース・試合開始・試合結果を、決めたチャンネルに自動で投稿します。Discord の /vct notify と同じ設定です。",
+    "VCT FAN のニュース・試合開始・試合結果を、決めたチャンネルに自動で投稿します。",
     el("div", { class: "vct-rows" }, rows)));
 }
 
-// /settings と同じ「BOTが使うチャンネル・ロール」の設定。ページごとに切り替えて、選んだらすぐ保存する
+// 「BOTが使うチャンネル・ロール」の設定。ページごとに切り替えて、選んだらすぐ保存する
 function botSettingsCard() {
   const conf = state.data.bot_settings;
   const page = Math.min(state.settingsPage, conf.pages.length - 1);
@@ -486,7 +486,7 @@ function botSettingsCard() {
     return el("div", { class: "setting-row" },
       el("span", { class: dot }), el("div", { class: "grow" }, el("b", { text: it.label })), select);
   });
-  return el("div", { class: "wide-card" }, card("gear", "BOTの設定", "BOTが使うチャンネル・ロール・カテゴリ・担当者。Discordの /settings と同じ内容です。未設定の機能は動きません。",
+  return el("div", { class: "wide-card" }, card("gear", "BOTの設定", "BOTが使うチャンネル・ロール・カテゴリ・担当者。未設定の機能は動きません。",
     el("div", { class: "field" }, segment),
     el("div", { class: "list" }, rows)));
 }

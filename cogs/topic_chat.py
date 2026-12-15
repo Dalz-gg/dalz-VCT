@@ -154,7 +154,7 @@ class TopicModal(ui.Modal, title="新規スレッド作成"):
     async def on_submit(self, interaction: discord.Interaction):
         post_channel = await settings.channel(interaction.guild, "topic_post_channel")
         if not post_channel:
-            return await interaction.response.send_message("話題チャンネルが設定されていません（/settings channel）。", ephemeral=True)
+            return await interaction.response.send_message("話題チャンネルが設定されていません（Web ダッシュボードの「BOTの設定」で決めます）。", ephemeral=True)
         await interaction.response.defer(ephemeral=True)
 
         embed = discord.Embed(title=f"{em('list')}{self.topic_title.value}", color=0x2f3136)
@@ -233,7 +233,7 @@ class BBSCog(commands.Cog):
                 new_msg = await channel.send(embed=embed, view=TopicStartView(), silent=True)
                 PanelConfig.set_panel(new_msg.id)
 
-    @app_commands.command(name="topic_setup", description="匿名掲示板パネルを設置します")
+    @app_commands.command(name="topic_setup", description="【管理者】匿名掲示板パネルを設置します")
     @app_commands.describe(image="パネル画像")
     @app_commands.default_permissions(administrator=True)
     async def setup(self, interaction: discord.Interaction, image: discord.Attachment = None):

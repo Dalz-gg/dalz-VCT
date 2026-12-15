@@ -161,27 +161,6 @@ class CommandGuideCog(commands.Cog):
             return await interaction.response.send_message(f"{e('alert')}このメニューは使えなくなりました。", ephemeral=True)
         await run_command(cmd, interaction, category=choice)
 
-    # --- 設置 ---
-    @app_commands.command(name="command_guide", description="[管理者] コマンド一覧のパネルをこのチャンネルに設置します")
-    @app_commands.describe(pin="ピン止めする（新しいメッセージが来ても常に一番下に表示し直す）")
-    @app_commands.default_permissions(administrator=True)
-    @app_commands.guild_only()
-    async def command_guide(self, interaction: discord.Interaction, pin: bool = True):
-        await interaction.response.defer(ephemeral=True)
-        missing = [name for name in all_commands() if not find_command(self.bot, name)]
-
-        sticky = self.bot.get_cog("StickyCog")
-        try:
-            if pin and sticky:
-                await sticky.pin(interaction.channel, "command_guide")
-            else:
-                await interaction.channel.send(**await build_panel(self.bot, interaction.channel))
-        except discord.HTTPException as err:
-            return await interaction.followup.send(f"{e('alert')}設置できませんでした（{err.text or err.status}）。BOTの権限を確認してください。", ephemeral=True)
-        result = f"{e('check')}コマンド一覧を{'ピン止め' if pin and sticky else '設置'}しました。"
-        if missing:
-            result += f"\n{e('alert')}次のコマンドは見つからなかったため、一覧に出ません: " + ", ".join(f"/{m}" for m in missing)
-        await interaction.followup.send(result, ephemeral=True)
 
 
 async def setup(bot: commands.Bot):

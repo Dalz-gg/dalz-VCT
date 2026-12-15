@@ -1,4 +1,4 @@
-"""ダッシュボードの「VCT の自動お知らせ」: 投稿先の保存・止める・試しに送る（/vct notify と同じ設定）"""
+"""ダッシュボードの「VCT の自動お知らせ」: 投稿先の保存・止める・試しに送る"""
 import asyncio
 import os
 import sys
