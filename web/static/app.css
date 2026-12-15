@@ -907,3 +907,24 @@ img.spoiler { filter: blur(18px); }
 .list-row small.feature-note.warn { color: #f0b232; }
 .list-row .switch { flex: none; }
 .feature-list { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
+
+/* 投票 */
+.section-title { font-size: 15px; margin: 26px 0 12px; color: var(--sub); }
+.poll-grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); }
+.poll-card .card-head { margin-bottom: 12px; }
+.poll-card .card-head h2 { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.poll-card .card-head .tag { margin-left: 0; }
+.poll-desc { margin: 0 0 12px; font-size: 13px; color: var(--sub); white-space: pre-wrap; }
+.poll-opts { display: grid; gap: 10px; margin-bottom: 14px; }
+.poll-opt { padding: 10px 12px; background: var(--field); border-radius: 6px; }
+.poll-opt.lead { box-shadow: inset 3px 0 0 #35D3F2; }
+.poll-opt-head { display: flex; justify-content: space-between; gap: 10px; font-size: 14px; }
+.poll-opt-head b { min-width: 0; overflow-wrap: anywhere; }
+.poll-opt-head span { flex: none; font-size: 12px; }
+.poll-opt .bar { height: 8px; }
+.poll-inputs { display: grid; gap: 8px; margin-bottom: 8px; }
+.poll-input { display: flex; gap: 8px; align-items: center; }
+.poll-input .input { flex: 1; min-width: 0; }
+.grid-2 { display: flex; flex-wrap: wrap; gap: 8px; }
+.grid-2 > * { flex: 1 1 220px; min-width: 0; }
+@media (max-width: 640px) { .poll-grid { grid-template-columns: 1fr; } }

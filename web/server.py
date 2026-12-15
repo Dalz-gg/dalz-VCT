@@ -22,6 +22,7 @@ from PIL import Image
 
 from economy import achievements as ach_mod
 from economy import config, features, member_admin, rank_roles, shop_admin
+from economy import polls as PL
 from economy.member_actions import ledger_label
 from economy import compose
 from economy import settings as bot_settings
@@ -159,6 +160,10 @@ class Dashboard:
             web.post("/api/guilds/{gid}/bot-profile/avatar", self.set_bot_avatar),
             web.post("/api/guilds/{gid}/points", self.bulk_points),
             web.post("/api/guilds/{gid}/reset-server", self.reset_server),
+            web.get("/api/guilds/{gid}/polls", self.list_polls),
+            web.post("/api/guilds/{gid}/polls", self.create_poll),
+            web.post("/api/guilds/{gid}/polls/{pid}/close", self.close_poll),
+            web.delete("/api/guilds/{gid}/polls/{pid}", self.delete_poll),
             web.post("/api/guilds/{gid}/rank-roles", self.create_rank_roles),
             web.get("/api/guilds/{gid}/posts", self.list_posts),
             web.post("/api/guilds/{gid}/posts", self.save_post),
@@ -486,6 +491,78 @@ class Dashboard:
         if new is not None:  # キャッシュの更新を待たずに、新しいアイコンを返す
             profile.update(avatar=new.display_avatar.url, custom_avatar=new.guild_avatar is not None)
         return ok(bot_profile=profile, message=message)
+
+    # ==========================================
+    # API: 投票
+    # ==========================================
+    def poll_cog(self):
+        cog = self.bot.get_cog("PollCog")
+        if not cog:
+            raise _http_error(400, "投票の機能が読み込まれていません。")
+        return cog
+
+    async def poll_json(self, guild, poll) -> dict:
+        counts, voters = await PL.counts(poll["id"])
+        channel = guild.get_channel(poll["channel_id"]) if poll.get("channel_id") else None
+        return {
+            "id": poll["id"], "title": poll["title"], "description": poll["description"] or "",
+            "status": poll["status"], "closes_at": poll["closes_at"], "max_choices": poll["max_choices"],
+            "hide_results": poll["hide_results"], "created_at": poll["created_at"], "closed_at": poll["closed_at"],
+            "created_by": user_brief(guild, poll["created_by"]) if poll["created_by"] else None,
+            "channel": f"#{channel.name}" if channel else None,
+            "url": f"https://discord.com/channels/{guild.id}/{poll['channel_id']}/{poll['message_id']}" if poll.get("message_id") else None,
+            "voters": voters, "total": sum(counts.values()),
+            "results": [{k: r[k] for k in ("label", "count", "ratio", "leader")} for r in PL.results(poll, counts)],
+        }
+
+    async def poll_of(self, guild, request) -> dict:
+        try:
+            poll = await PL.get(int(request.match_info["pid"]))
+        except ValueError:
+            poll = None
+        if not poll or poll["guild_id"] != str(guild.id):
+            raise _http_error(404, "その投票は見つかりません。")
+        return poll
+
+    async def list_polls(self, request):
+        guild, _ = self.member_of(request)
+        return ok(polls=[await self.poll_json(guild, p) for p in await PL.list_guild(guild.id)])
+
+    async def create_poll(self, request):
+        guild, member = self.member_of(request)
+        body = await request.json()
+        channel = self.channel_of(guild, body.get("channel_id"), (discord.TextChannel,))
+        closes_at = body.get("closes_at")
+        try:
+            closes_at = int(closes_at) if closes_at not in (None, "") else None
+        except (TypeError, ValueError):
+            raise _http_error(400, "締め切りの日時が正しくありません。")
+        options = body.get("options")
+        if not isinstance(options, list):
+            raise _http_error(400, "選択肢を入力してください。")
+        try:
+            poll = await self.poll_cog().create(guild, channel, member, title=body.get("title"), description=body.get("description"),
+                                                options=options, max_choices=body.get("max_choices") or 1,
+                                                closes_at=closes_at, hide_results=bool(body.get("hide_results")))
+        except PL.PollError as err:
+            raise _http_error(400, str(err))
+        await self.log(guild, member, "投票", f"「{poll['title']}」を #{channel.name} に投稿")
+        return ok(poll=await self.poll_json(guild, poll), message=f"投票を #{channel.name} に投稿しました。")
+
+    async def close_poll(self, request):
+        guild, member = self.member_of(request)
+        poll = await self.poll_of(guild, request)
+        if not await self.poll_cog().close_one(poll["id"]):
+            raise _http_error(400, "この投票はもう締め切られています。")
+        await self.log(guild, member, "投票", f"「{poll['title']}」を締め切り")
+        return ok(poll=await self.poll_json(guild, await PL.get(poll["id"])), message="締め切りました。")
+
+    async def delete_poll(self, request):
+        guild, member = self.member_of(request)
+        poll = await self.poll_of(guild, request)
+        await self.poll_cog().delete_one(poll["id"])
+        await self.log(guild, member, "投票", f"「{poll['title']}」を削除")
+        return ok(message="投票を削除しました（パネルのメッセージも消しました）。")
 
     # ==========================================
     # API: FP・XP のまとめて操作・サーバー全員のリセット

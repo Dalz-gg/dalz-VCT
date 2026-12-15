@@ -130,6 +130,31 @@ CREATE TABLE IF NOT EXISTS dashboard_posts (
 );
 CREATE INDEX IF NOT EXISTS idx_dashboard_posts_guild ON dashboard_posts (guild_id, updated_at);
 
+-- 投票（economy/polls.py）。status: open（受付中）/ closed（締め切り）
+CREATE TABLE IF NOT EXISTS polls (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    guild_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    description TEXT,
+    options TEXT NOT NULL,         -- 選択肢（JSON の配列）
+    max_choices INTEGER NOT NULL DEFAULT 1,
+    hide_results INTEGER NOT NULL DEFAULT 0,  -- 1 = 締め切りまで結果を隠す
+    closes_at INTEGER,             -- 締め切り（unix 秒）。NULL = 運営が締め切るまで
+    status TEXT NOT NULL DEFAULT 'open',
+    channel_id INTEGER,
+    message_id INTEGER,
+    created_by TEXT,
+    created_at TEXT NOT NULL,
+    closed_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_polls_guild ON polls (guild_id, id);
+CREATE TABLE IF NOT EXISTS poll_votes (
+    poll_id INTEGER NOT NULL,
+    user_id TEXT NOT NULL,
+    choice INTEGER NOT NULL,       -- 選択肢の番号（0 から）
+    voted_at TEXT NOT NULL,
+    PRIMARY KEY (poll_id, user_id, choice)
+);
 -- 機能の ON/OFF（economy/features.py）。行が無い機能は ON
 CREATE TABLE IF NOT EXISTS guild_features (
     guild_id TEXT NOT NULL,

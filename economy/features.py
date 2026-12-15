@@ -33,6 +33,7 @@ FEATURES: dict[str, Feature] = {
     "vct": Feature("VCT 情報", "/vct の結果・日程・トーナメント表、ライブパネル、自動のお知らせ", "megaphone"),
     "valorant": Feature("VALORANT 戦績", "/valo-rank /valo-status と VALORANT ポータル", "crosshair"),
     "intro": Feature("自己紹介", "/intro と自己紹介パネル", "intro"),
+    "poll": Feature("投票", "投票パネル（作るのは運営）", "chart"),
 }
 
 # スラッシュコマンド（いちばん上の名前）→ 機能
@@ -45,6 +46,7 @@ COMMANDS: dict[str, str] = {
     "vct": "vct", "vct_panel": "vct",
     "valo-rank": "valorant", "valo-status": "valorant", "send_valo_portal": "valorant",
     "intro": "intro",
+    "poll": "poll",
 }
 
 _cache: dict[tuple[str, str], set[str]] = {}  # (DBの場所, サーバーID) → OFF の機能

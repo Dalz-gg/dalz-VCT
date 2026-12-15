@@ -11,7 +11,7 @@ const MODE_LABEL = { same: "達成した場所", channel: "指定チャンネル
 const TABS = [
   ["home", "board", "ホーム", "サーバーの概要"], ["members", "users", "メンバー", "一覧・詳細・編集"],
   ["achievements", "trophy", "実績", "カテゴリーごとの達成状況"], ["shop", "cart", "ショップ", "商品の登録・編集"],
-  ["compose", "megaphone", "投稿", "埋め込み・V2メッセージを作って送る"], ["settings", "gear", "BOT設定", "通知・パネル・BOTが使うチャンネル"],
+  ["compose", "megaphone", "投稿", "埋め込み・V2メッセージを作って送る"], ["polls", "chart", "投票", "投票を作る・結果を見る"], ["settings", "gear", "BOT設定", "通知・パネル・BOTが使うチャンネル"],
   ["discord", "shield", "サーバー設定", "Discordサーバーの名前・アイコンなど"], ["logs", "list", "操作ログ", "運営の操作の記録"],
 ];
 const state = {
@@ -337,7 +337,7 @@ async function renderPage() {
   if (!page.querySelector(".page-head, .member-head, .hero")) page.replaceChildren(skeleton());
   try {
     const build = state.memberId ? memberPage
-      : { home: homePage, members: membersPage, achievements: achievementsPage, logs: logsPage, compose: composeTab, discord: discordPage }[state.tab];
+      : { home: homePage, members: membersPage, achievements: achievementsPage, logs: logsPage, compose: composeTab, discord: discordPage, polls: pollsPage }[state.tab];
     const nodes = await build();
     if (id === state.renderId) present(page, nodes);
   } catch (err) {
@@ -1519,6 +1519,126 @@ function discordView(d) {
     el("div", { class: "grid discord-grid" }, profile, system, community, afk, safety),
     el("p", { class: "muted small foot-note", text: "変更はDiscordの監査ログ（「Webダッシュボードから変更」）と、このダッシュボードの操作ログに残ります。" }),
   ];
+}
+
+// ==========================================
+// 投票
+// ==========================================
+const DEADLINES = [["", "締め切らない（あとで手動で締め切る）"], ["3600", "1時間後"], ["10800", "3時間後"], ["21600", "6時間後"],
+  ["43200", "12時間後"], ["86400", "1日後"], ["259200", "3日後"], ["604800", "1週間後"], ["custom", "日時を指定…"]];
+
+async function pollsPage() {
+  const d = await api(`/api/guilds/${state.guildId}/polls`);
+  const open = d.polls.filter((p) => p.status === "open"), closed = d.polls.filter((p) => p.status !== "open");
+  const create = el("button", { class: "btn primary cut", onclick: () => openPollForm() }, icon("plus"), "新しい投票");
+  const section = (title, list, empty) => [
+    el("h2", { class: "section-title", text: `${title}（${list.length}）` }),
+    list.length ? el("div", { class: "poll-grid" }, list.map(pollCard)) : el("div", { class: "empty", text: empty }),
+  ];
+  return [
+    ...pageHead("POLLS // 投票", "投票", el("div", { class: "muted", text: "リストから選んで投票するパネルを、チャンネルに投稿します" }), create),
+    ...section("受付中", open, "受付中の投票はありません。「新しい投票」から作れます。"),
+    ...section("締め切った投票", closed, "まだありません。"),
+  ];
+}
+
+function pollCard(p) {
+  const isOpen = p.status === "open";
+  const when = isOpen ? (p.closes_at ? `締め切り ${fmtTime(new Date(p.closes_at * 1000).toISOString())}` : "手動で締め切り")
+    : `締め切り済み ${fmtTime(p.closed_at)}`;
+  const rows = p.results.map((r, i) => el("div", { class: `poll-opt${r.leader && p.total ? " lead" : ""}` },
+    el("div", { class: "poll-opt-head" }, el("b", { text: `${i + 1}. ${r.label}` }),
+      el("span", { class: "muted", text: `${Math.round(r.ratio * 100)}% ・ ${fmt(r.count)}票` })),
+    bar(r.ratio, r.leader && p.total ? "linear-gradient(90deg, #35D3F2, #4C9DFF)" : "#4C5566")));
+  const actions = [];
+  if (p.url) actions.push(el("a", { class: "btn ghost cut sm", href: p.url, target: "_blank", rel: "noopener" }, icon("link"), "Discordで見る"));
+  if (isOpen) {
+    const close = el("button", { class: "btn ghost cut sm" }, icon("lock"), "締め切る");
+    close.onclick = () => {
+      if (!confirm(`「${p.title}」を締め切りますか？`)) return;
+      busy(close, async () => { const res = await api(`/api/guilds/${state.guildId}/polls/${p.id}/close`, { method: "POST" }); await renderPage(); return res; });
+    };
+    actions.push(close);
+  }
+  const del = el("button", { class: "btn ghost cut sm" }, icon("trash"), "削除");
+  del.onclick = () => {
+    if (!confirm(`「${p.title}」を削除しますか？Discordのパネルも消えて、元に戻せません。`)) return;
+    busy(del, async () => { const res = await api(`/api/guilds/${state.guildId}/polls/${p.id}`, { method: "DELETE" }); await renderPage(); return res; });
+  };
+  actions.push(del);
+  const tags = [el("span", { class: `tag${isOpen ? " ok" : ""}`, text: isOpen ? "受付中" : "締め切り" })];
+  if (p.hide_results) tags.push(el("span", { class: "tag", text: "結果は締め切り後に公開" }));
+  if (p.max_choices > 1) tags.push(el("span", { class: "tag", text: `${p.max_choices}つまで選べる` }));
+  return el("section", { class: "card cut poll-card" },
+    el("div", { class: "card-head" }, icon("chart", "ico lg"),
+      el("div", { class: "grow" }, el("h2", {}, p.title, ...tags),
+        el("p", { text: `${p.channel || "（チャンネルが見つかりません）"} ・ ${when} ・ ${fmt(p.voters)}人が投票` }))),
+    p.description ? el("p", { class: "poll-desc", text: p.description }) : null,
+    el("div", { class: "poll-opts" }, rows),
+    el("div", { class: "actions" }, actions));
+}
+
+function openPollForm() {
+  const channel = channelSelect(null, { textOnly: true });
+  const title = el("input", { class: "input", maxlength: 150, placeholder: "例: 次のイベントで遊ぶゲームは？" });
+  const desc = el("textarea", { class: "input", maxlength: 1000, rows: 3, placeholder: "補足があれば（任意）" });
+  const optBox = el("div", { class: "poll-inputs" });
+  const addBtn = el("button", { class: "btn ghost cut sm", type: "button" }, icon("plus"), "選択肢を追加");
+  const maxSel = el("select", { class: "input" });
+  const paintMax = () => {
+    const n = Math.max(2, optBox.children.length), keep = Number(maxSel.value || 1);
+    maxSel.replaceChildren(...Array.from({ length: n }, (_, i) => el("option", { value: i + 1, selected: i + 1 === Math.min(keep, n), text: i === 0 ? "1つだけ" : `${i + 1}つまで` })));
+  };
+  const addOption = (value = "") => {
+    const input = el("input", { class: "input", maxlength: 80, value, placeholder: `選択肢 ${optBox.children.length + 1}` });
+    const remove = el("button", { class: "btn ghost cut sm", type: "button", title: "この選択肢を消す" }, icon("cross"));
+    const row = el("div", { class: "poll-input" }, input, remove);
+    remove.onclick = () => { if (optBox.children.length > 2) { row.remove(); refresh(); } };
+    optBox.append(row);
+    refresh();
+  };
+  const refresh = () => {
+    addBtn.disabled = optBox.children.length >= 10;
+    [...optBox.children].forEach((row, i) => { row.querySelector("input").placeholder = `選択肢 ${i + 1}`; });
+    paintMax();
+  };
+  addBtn.onclick = () => addOption();
+  addOption(); addOption();
+
+  const deadline = el("select", { class: "input" }, DEADLINES.map(([v, label]) => el("option", { value: v, text: label })));
+  const custom = el("input", { class: "input hidden", type: "datetime-local" });
+  deadline.onchange = () => custom.classList.toggle("hidden", deadline.value !== "custom");
+  const hide = el("input", { type: "checkbox" });
+
+  const post = el("button", { class: "btn primary cut" }, icon("megaphone"), "投稿する");
+  const close = sheet("drawer", "chart", "新しい投票", [
+    field("投稿するチャンネル", channel),
+    field("タイトル", title),
+    field("説明（任意）", desc),
+    el("div", { class: "field" }, el("span", { text: "選択肢（2〜10個）" }), optBox, el("div", {}, addBtn)),
+    field("1人が選べる数", maxSel),
+    field("締め切り", el("div", { class: "grid-2" }, deadline, custom), "締め切りの時刻になると自動で締め切り、パネルが最終結果になります。"),
+    el("label", { class: "switch" }, hide, "締め切りまで結果を隠す（票数を出さない）"),
+  ], [el("button", { class: "btn ghost cut", onclick: () => close() }, "閉じる"), post]);
+
+  post.onclick = () => busy(post, async () => {
+    if (!channel.value) throw new Error("投稿するチャンネルを選んでください。");
+    let closesAt = null;
+    if (deadline.value === "custom") {
+      if (!custom.value) throw new Error("締め切りの日時を選んでください。");
+      closesAt = Math.floor(new Date(custom.value).getTime() / 1000);
+    } else if (deadline.value) {
+      closesAt = Math.floor(Date.now() / 1000) + Number(deadline.value);
+    }
+    const options = [...optBox.querySelectorAll("input")].map((i) => i.value.trim()).filter(Boolean);
+    const res = await api(`/api/guilds/${state.guildId}/polls`, { method: "POST", json: {
+      channel_id: channel.value, title: title.value, description: desc.value, options,
+      max_choices: Number(maxSel.value), closes_at: closesAt, hide_results: hide.checked,
+    } });
+    close();
+    await renderPage();
+    return res;
+  });
 }
 
 // ==========================================
