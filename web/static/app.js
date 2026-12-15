@@ -2,6 +2,7 @@
 // 画面はすべてここで組み立てる。利用者が入力した文字（商品名など）は必ず textContent で入れて、HTMLとして扱わない。
 
 import { composePage } from "./compose.js";
+import { createMyPage, myTabs } from "./mypage.js";
 
 const app = document.getElementById("app");
 const KIND_ICON = { background: "image", font: "font", title: "tag", color: "palette" };
@@ -19,6 +20,13 @@ const state = {
   memberId: null, memberQuery: "", memberSort: "xp", memberPage: 0, memberTab: "timeline", renderId: 0, settingsPage: 0,
   achCat: null, memberAchCat: null,
 };
+
+// サーバー管理の権限がある人は今までの設定画面、無い人はマイページ（web/static/mypage.js）
+const currentGuild = () => state.me.guilds.find((g) => g.id === state.guildId);
+const isManager = () => !!currentGuild()?.manage;
+const tabs = () => (isManager() ? TABS : myTabs(currentGuild()).map(([key, ico, label, desc]) => [key, ico, label, desc]));
+const brandSub = () => (isManager() ? "DASHBOARD" : "MY PAGE");
+let myPage = null;
 
 // ---------- 小さな部品 ----------
 function el(tag, props = {}, ...children) {
@@ -127,7 +135,7 @@ async function api(path, options = {}) {
   const res = await fetch(path, init);
   if (res.status === 401) { renderLogin(); throw new Error("ログインしてください。"); }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `エラーが発生しました（${res.status}）`);
+  if (!res.ok) throw new Error(data.message || data.error || `エラーが発生しました（${res.status}）`);
   return data;
 }
 
@@ -156,7 +164,7 @@ function renderLogin() {
         el("div", { class: "hatch" }, el("i"), el("i"), el("i"), el("i")),
         el("div", { class: "eyebrow", text: "VCT FAN JP // CONTROL" }),
         el("h1", { text: "DASHBOARD" }),
-        el("p", { text: "BOTの設定やショップを、画面から操作できます。サーバー管理の権限を持つメンバーだけが使えます。" }),
+        el("p", { text: "メンバーはマイページ（レベル・FP・実績・着せ替え・ショップ・ブラックジャック）、サーバー管理の権限を持つ人はBOTの設定を、画面から操作できます。" }),
         el("a", { class: "btn primary block cut", href: "/login" }, "Discordでログイン", icon("next")),
       ),
     ),
@@ -176,7 +184,7 @@ function renderShell() {
   shellCleanup?.();
   const { me } = state;
   const guild = me.guilds.find((g) => g.id === state.guildId);
-  const current = TABS.find(([key]) => key === state.tab) || TABS[0];
+  const current = tabs().find(([key]) => key === state.tab) || tabs()[0];
   const hrefOf = (key) => `#/${state.guildId}/${key}`;
 
   const burger = el("button", { class: "burger", type: "button", "aria-label": "メニューを開く", "aria-expanded": "false", "aria-controls": "nav-drawer" },
@@ -188,14 +196,14 @@ function renderShell() {
     el("header", { class: "topbar" },
       burger,
       el("a", { class: "brand", href: hrefOf("home"), "aria-label": `${me.brand} ホーム` }, el("span", { class: "brand-mark cut" }),
-        el("span", { class: "brand-name" }, me.brand, el("small", { text: "DASHBOARD" }))),
+        el("span", { class: "brand-name" }, me.brand, el("small", { text: brandSub() }))),
       el("div", { class: "crumb" }, icon(current[1]), el("span", { text: current[2] })),
       el("div", { class: "spacer" }),
       el("div", { class: "guild-switch" }, guild?.icon ? el("img", { class: "cut", src: guild.icon, alt: "" }) : null, guildSelect(openGuild)),
       el("div", { class: "user" }, el("img", { class: "cut", src: me.user.avatar, alt: "" }),
         el("span", { class: "name", text: me.user.name }),
         el("a", { class: "btn ghost cut", href: "/logout", title: "ログアウト" }, "ログアウト"))),
-    el("nav", { class: "tabs", "aria-label": "ページ" }, TABS.map(([key, ico, label]) =>
+    el("nav", { class: "tabs", "aria-label": "ページ" }, tabs().map(([key, ico, label]) =>
       el("a", { class: `tab${state.tab === key ? " active" : ""}`, href: hrefOf(key), "aria-current": state.tab === key ? "page" : null },
         icon(ico), label))));
 
@@ -213,13 +221,13 @@ function renderShell() {
 function navDrawer(guild, opener, hrefOf) {
   const scrim = el("div", { class: "nav-scrim", hidden: true });
   const closeBtn = el("button", { class: "close", type: "button", "aria-label": "メニューを閉じる" }, icon("cross"));
-  const links = TABS.map(([key, ico, label, desc]) =>
+  const links = tabs().map(([key, ico, label, desc]) =>
     el("a", { class: `nav-link${state.tab === key ? " active" : ""}`, href: hrefOf(key), "aria-current": state.tab === key ? "page" : null,
       onclick: () => { focusMainAfterRoute = true; close(false); } },
       icon(ico), el("span", { class: "grow" }, el("b", { text: label }), el("small", { text: desc })), el("span", { class: "nav-arrow" })));
   const panel = el("aside", { class: "nav-drawer", id: "nav-drawer", role: "dialog", "aria-modal": "true", "aria-label": "メニュー", hidden: true },
     el("div", { class: "nav-head" }, el("span", { class: "brand-mark cut" }),
-      el("span", { class: "brand-name" }, state.me.brand, el("small", { text: "DASHBOARD" })), el("div", { class: "spacer" }), closeBtn),
+      el("span", { class: "brand-name" }, state.me.brand, el("small", { text: brandSub() })), el("div", { class: "spacer" }), closeBtn),
     el("div", { class: "nav-body" },
       el("div", { class: "nav-section", text: "SERVER // サーバー" }),
       el("div", { class: "nav-guild" }, guild?.icon ? el("img", { class: "cut", src: guild.icon, alt: "" }) : el("span", { class: "nav-guild-ph cut" }),
@@ -295,12 +303,12 @@ async function route() {
   let saved = null;
   try { saved = localStorage.getItem("dz-guild"); } catch {}
   const guildId = ids.includes(hashGuild) ? hashGuild : ids.includes(saved) ? saved : ids[0];
-  state.tab = TABS.some(([key]) => key === hashTab) ? hashTab : "home";
-  const memberId = state.tab === "members" && /^\d+$/.test(hashMember || "") ? hashMember : null;
-  if (memberId !== state.memberId) state.memberAchCat = null;
-  state.memberId = memberId;
   const changed = guildId !== state.guildId;
   state.guildId = guildId;
+  state.tab = tabs().some(([key]) => key === hashTab) ? hashTab : "home";
+  const memberId = isManager() && state.tab === "members" && /^\d+$/.test(hashMember || "") ? hashMember : null;
+  if (memberId !== state.memberId) state.memberAchCat = null;
+  state.memberId = memberId;
   try { localStorage.setItem("dz-guild", guildId); } catch {}
   renderShell();
   window.scrollTo(0, 0);
@@ -317,6 +325,18 @@ async function route() {
 }
 
 async function loadGuild() {
+  if (!isManager()) {  // マイページ: 自分のデータだけを読む
+    state.items = [];
+    state.my = null;
+    try {
+      await myPage.load();
+      state.data = { guild: { id: state.guildId, name: currentGuild()?.name || "" } };
+      renderPage();
+    } catch (err) {
+      document.getElementById("page")?.replaceChildren(el("div", { class: "notice" }, icon("alert"), el("p", { text: err.message })));
+    }
+    return;
+  }
   try {
     const [data, items] = await Promise.all([api(`/api/guilds/${state.guildId}`), api(`/api/guilds/${state.guildId}/items`)]);
     state.data = data;
@@ -332,6 +352,16 @@ async function renderPage() {
   const page = document.getElementById("page");
   if (!page || !state.data) return;
   const id = ++state.renderId;
+  if (!isManager()) {
+    if (!page.querySelector(".page-head, .hero")) page.replaceChildren(skeleton());
+    try {
+      const nodes = await myPage.page(state.tab);
+      if (id === state.renderId) present(page, nodes);
+    } catch (err) {
+      if (id === state.renderId) page.replaceChildren(el("div", { class: "notice" }, icon("alert"), el("p", { text: err.message })));
+    }
+    return;
+  }
   const sync = { shop: shopPage, settings: settingsPage }[state.tab];
   if (sync && !state.memberId) return present(page, sync());
   if (!page.querySelector(".page-head, .member-head, .hero")) page.replaceChildren(skeleton());
@@ -1667,9 +1697,10 @@ async function start() {
   } catch {
     return;  // ログイン画面を表示済み
   }
+  myPage = createMyPage({ el, icon, api, busy, toast, state, pageHead, bar, fmt, sheet, field, fmtTime, fmtDate, renderPage, panel });
   if (!state.me.guilds.length) {
-    app.replaceChildren(el("div", { class: "notice" }, icon("lock"), el("h2", { text: "管理できるサーバーがありません" }),
-      el("p", { text: "BOTが参加していて、あなたが「サーバー管理」の権限を持っているサーバーだけが表示されます。" }),
+    app.replaceChildren(el("div", { class: "notice" }, icon("lock"), el("h2", { text: "表示できるサーバーがありません" }),
+      el("p", { text: "BOTが参加しているサーバーのメンバーだけが使えます。サーバーに参加してから、もう一度ログインしてください。" }),
       el("a", { class: "btn ghost cut", href: "/logout" }, "ログアウト")));
     return;
   }

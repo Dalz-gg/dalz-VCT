@@ -32,7 +32,9 @@ from economy.emoji_art import ICON_VERSION, ICONS, render_icon
 from economy.profile import build_profile_card
 from economy.shop_admin import render_thumb
 from economy.sticky import PANELS
+from web.member_api import MY_PREFIX, MemberAPI
 from web.site_api import SITE_PREFIX, SiteAPI
+from economy import card_art
 
 STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
 DISCORD_API = "https://discord.com/api/v10"
@@ -147,6 +149,7 @@ class Dashboard:
             web.get("/logout", self.logout),
             web.get("/icons/{key}.png", self.icon),
             web.get("/font.ttf", self.font),
+            web.get("/cards/{key}.png", self.card_image),
             web.get("/api/me", self.me),
             web.get("/api/guilds/{gid}", self.guild_overview),
             web.post("/api/guilds/{gid}/notify", self.set_notify),
@@ -201,6 +204,10 @@ class Dashboard:
         # ファンサイト用のメンバーAPI（認証は SITE_API_SECRET。web/site_api.py）
         self.site = SiteAPI(bot)
         app.add_subapp(SITE_PREFIX, self.site.app)
+        # マイページ用のAPI（サーバー管理の権限が無いメンバー。中身はサイト用と同じ。web/member_api.py）
+        self.my = MemberAPI(bot)
+        app.add_subapp(MY_PREFIX, self.my.app)
+        self.card_cache = {}
         self.app = app
 
     # ==========================================
@@ -222,6 +229,7 @@ class Dashboard:
     @web.middleware
     async def guard(self, request: web.Request, handler):
         # ファンサイト用API（/api/site/v1/...）はログインではなく秘密の値で確かめる（SiteAPI.guard）
+        # マイページ用API（/api/my/...）はここでログインを確かめ、本人は MemberAPI が request["user"] から決める
         if request.path.startswith("/api/") and not request.path.startswith(SITE_PREFIX + "/"):
             request["user"] = self.session_user(request)
             if not request["user"]:
@@ -364,6 +372,16 @@ class Dashboard:
             self.icon_cache[key] = await asyncio.to_thread(render_icon, key)
         return web.Response(body=self.icon_cache[key], content_type="image/png", headers=headers)
 
+    async def card_image(self, request):
+        """トランプの絵（マイページのブラックジャック。Discord の絵文字と同じ絵）"""
+        key = f"card_{request.match_info['key']}"
+        if key not in card_art.KEYS:
+            raise web.HTTPNotFound()
+        if key not in self.card_cache:
+            self.card_cache[key] = await asyncio.to_thread(card_art.render_card, key)
+        return web.Response(body=self.card_cache[key], content_type="image/png",
+                            headers={"Cache-Control": "public, max-age=86400", "ETag": f'"card-{card_art.CARD_VERSION}"'})
+
     async def font(self, request):
         return web.FileResponse(config.DEFAULT_FONT_PATH, headers={"Cache-Control": "public, max-age=86400"})
 
@@ -375,9 +393,14 @@ class Dashboard:
         guilds = []
         for guild in self.bot.guilds:
             member = guild.get_member(int(user["id"]))
-            if member and member.guild_permissions.manage_guild:
-                guilds.append({"id": str(guild.id), "name": guild.name, "icon": guild.icon.url if guild.icon else None,
-                               "admin": member.guild_permissions.administrator})
+            if not member:
+                continue
+            # manage = サーバー管理の権限あり（今までの管理画面）。無い人はマイページ
+            manage = member.guild_permissions.manage_guild
+            guilds.append({"id": str(guild.id), "name": guild.name, "icon": guild.icon.url if guild.icon else None,
+                           "admin": member.guild_permissions.administrator, "manage": manage,
+                           "features": None if manage else {k: await features.is_on(guild.id, k) for k in features.FEATURES}})
+        guilds.sort(key=lambda g: not g["manage"])  # 管理できるサーバーを先に
         return ok(user=user, guilds=guilds, kinds=config.ITEM_KINDS, brand=config.BRAND_NAME, icon_version=ICON_VERSION)
 
     async def guild_overview(self, request):

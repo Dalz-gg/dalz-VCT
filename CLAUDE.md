@@ -11,6 +11,7 @@ VCT ファンの Discord コミュニティ用 BOT。サイト（Dalz-gg/VCT）�
 - `economy/` … FP（FAN Point）・XP・レベル・ショップ・実績・予想・ブラックジャック。数値は `economy/config.py`。
 - `economy/features.py` … サーバーごとの機能の ON/OFF（ダッシュボードで切り替え）。コマンドは `main.py` の Tree で止める。
 - `web/server.py` … 管理ダッシュボード（Discord ログイン）。`web/site_api.py` … サイトから呼ぶ API。同じ aiohttp アプリでポート 8080。
+- ダッシュボードは、サーバー管理の権限がある人には設定画面、無いメンバーにはマイページ（`web/static/mypage.js`）を出す。マイページの API は `web/member_api.py`（サイト用 API と同じ処理で、本人はログインで決める）。
 - `portainer/` … 本番の起動（`boot.sh`）と自動更新（`update.py`）。
 
 ## 本番の動き
