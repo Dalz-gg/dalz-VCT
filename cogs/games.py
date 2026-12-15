@@ -12,7 +12,7 @@ DB_PATH = "data/recruit_system.db"
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DB_PATH = os.path.join(BASE_DIR, "data", "recruit_system.db")
 
-# 専用VCのカテゴリー（game_vc_category）と不具合報告先（bug_report_channel）は /settings で変えられる
+# 専用VCのカテゴリー（game_vc_category）と不具合報告先（bug_report_channel）は Web ダッシュボードの「BOTの設定」で変えられる
 
 # ----------------- DB操作・UIヘルパー -----------------
 async def get_recruit_data(msg_id: int):
@@ -540,7 +540,8 @@ class RecruitmentSystem(commands.Cog, name="RecruitmentSystem"):
     async def before_monitor(self):
         await self.bot.wait_until_ready()
 
-    @app_commands.command(name="setup_recruit", description="[管理者用] 現在のチャンネルにゲーム募集パネルを設置します")
+    @app_commands.command(name="setup_recruit", description="【管理者】このチャンネルにゲーム募集パネルを設置します")
+    @app_commands.default_permissions(administrator=True)
     @app_commands.checks.has_permissions(administrator=True)
     async def setup_recruit(self, interaction: discord.Interaction):
         await interaction.response.defer(ephemeral=True)

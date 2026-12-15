@@ -38,7 +38,7 @@ class VcManagerCog(commands.Cog):
                 except Exception as e:
                     print(f"VC削除エラー ({vc.name}): {e}")
 
-            # ログチャンネル（/settings channel の vc_log_channel）が取得できた場合のみEmbedを送信
+            # ログチャンネル（BOTの設定の vc_log_channel）が取得できた場合のみEmbedを送信
             log_channel = await settings.channel(guild, "vc_log_channel")
             if not log_channel:
                 continue
@@ -73,7 +73,7 @@ class VcManagerCog(commands.Cog):
     # ==========================================
     # 🛠️ 管理者用 手動一括削除コマンド
     # ==========================================
-    @app_commands.command(name="clear_vc", description="VCチャンネルのメッセージを一括削除します")
+    @app_commands.command(name="clear_vc", description="【管理者】VCチャンネルのメッセージを一括削除します")
     @app_commands.describe(channel="対象のVCチャンネル (指定しない場合はサーバー内の全VCを対象)")
     @app_commands.default_permissions(administrator=True)
     async def clear_vc_cmd(self, interaction: discord.Interaction, channel: discord.VoiceChannel = None):

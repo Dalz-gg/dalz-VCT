@@ -31,11 +31,11 @@ class ImageChannelManager(commands.Cog):
     # ==========================================
     # 画像専用チャンネルの設定コマンド (グループ化)
     # ==========================================
-    image_channel = app_commands.Group(name="image_channel", description="画像専用チャンネルの設定")
+    image_channel = app_commands.Group(name="image_channel", description="【管理者】画像専用チャンネルの設定",
+                                      default_permissions=discord.Permissions(administrator=True))
 
-    @image_channel.command(name="add", description="[管理者] 指定したチャンネルを画像専用チャンネルに設定します")
+    @image_channel.command(name="add", description="【管理者】指定したチャンネルを画像専用チャンネルに設定します")
     @app_commands.describe(channel="設定するチャンネル（未指定の場合は現在のチャンネル）")
-    @app_commands.default_permissions(administrator=True)
     async def add_channel(self, interaction: discord.Interaction, channel: discord.TextChannel = None):
         target_channel = channel or interaction.channel
         config = self.load_config()
@@ -47,9 +47,8 @@ class ImageChannelManager(commands.Cog):
         self.save_config(config)
         await interaction.response.send_message(f"✅ {target_channel.mention} を画像専用チャンネルに設定しました！", ephemeral=True)
 
-    @image_channel.command(name="remove", description="[管理者] 画像専用チャンネルの設定を解除します")
+    @image_channel.command(name="remove", description="【管理者】画像専用チャンネルの設定を解除します")
     @app_commands.describe(channel="解除するチャンネル（未指定の場合は現在のチャンネル）")
-    @app_commands.default_permissions(administrator=True)
     async def remove_channel(self, interaction: discord.Interaction, channel: discord.TextChannel = None):
         target_channel = channel or interaction.channel
         config = self.load_config()
@@ -61,8 +60,7 @@ class ImageChannelManager(commands.Cog):
         self.save_config(config)
         await interaction.response.send_message(f"✅ {target_channel.mention} の画像専用チャンネル設定を解除しました。", ephemeral=True)
 
-    @image_channel.command(name="list", description="[管理者] 登録されている画像専用チャンネルのリストを表示します")
-    @app_commands.default_permissions(administrator=True)
+    @image_channel.command(name="list", description="【管理者】登録されている画像専用チャンネルのリストを表示します")
     async def list_channels(self, interaction: discord.Interaction):
         config = self.load_config()
         if not config:

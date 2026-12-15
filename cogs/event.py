@@ -11,7 +11,7 @@ import re
 
 from economy import settings
 
-# チャンネル・ロールは /settings で変えられる（event_role / event_daily_channel / event_role_channel）
+# チャンネル・ロールは Web ダッシュボードの「BOTの設定」で変えられる（event_role / event_daily_channel / event_role_channel）
 
 # --- 1. 通知ボタンの処理クラス ---
 class EventNotificationView(discord.ui.View):
@@ -51,7 +51,8 @@ class ProEventManager(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
 
-    @app_commands.command(name="event_announce_pro", description="[管理者] プロ仕様レイアウトで週刊イベントを告知します")
+    @app_commands.command(name="event_announce_pro", description="【管理者】プロ仕様レイアウトで週刊イベントを告知します")
+    @app_commands.default_permissions(administrator=True)
     @app_commands.describe(start_day="開始日 (例: 04/12)")
     async def announce_pro(self, interaction: discord.Interaction, start_day: str):
         await interaction.response.defer(ephemeral=True)
@@ -227,7 +228,8 @@ class DailyEventAnnouncer(commands.Cog):
             return True
         return False
 
-    @app_commands.command(name="event_announce_daily", description="[管理者] 本日のイベント予定を表示")
+    @app_commands.command(name="event_announce_daily", description="【管理者】本日のイベント予定を投稿します")
+    @app_commands.default_permissions(administrator=True)
     @app_commands.checks.has_permissions(administrator=True)
     async def announce_daily(self, interaction: discord.Interaction):
         await interaction.response.defer(ephemeral=True)

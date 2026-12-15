@@ -48,7 +48,7 @@ class ThreadCog(commands.Cog):
                 print(f"[Thread] スレッド作成失敗: {e}")
 
     # --- 設定コマンド ---
-    @app_commands.command(name="thread_setup", description="指定したチャンネルを自動スレッドチャンネルに設定します")
+    @app_commands.command(name="thread_setup", description="【管理者】指定したチャンネルを自動スレッドチャンネルに設定します")
     @app_commands.describe(channel="対象チャンネル", name="作成されるスレッドの名前")
     @app_commands.default_permissions(administrator=True)
     async def thread_setup(self, interaction: discord.Interaction, channel: discord.TextChannel, name: str):
@@ -63,7 +63,7 @@ class ThreadCog(commands.Cog):
         await interaction.response.send_message(embed=embed)
 
     # --- 解除コマンド ---
-    @app_commands.command(name="thread_delete", description="自動スレッド設定を解除します")
+    @app_commands.command(name="thread_delete", description="【管理者】自動スレッド設定を解除します")
     @app_commands.describe(channel="解除するチャンネル")
     @app_commands.default_permissions(administrator=True)
     async def thread_delete(self, interaction: discord.Interaction, channel: discord.TextChannel):
@@ -76,7 +76,8 @@ class ThreadCog(commands.Cog):
             await interaction.response.send_message(f"❌ {channel.mention} は設定されていません。", ephemeral=True)
 
     # --- リスト表示コマンド ---
-    @app_commands.command(name="thread_list", description="自動スレッド設定されているチャンネル一覧を表示します")
+    @app_commands.command(name="thread_list", description="【管理者】自動スレッド設定されているチャンネル一覧を表示します")
+    @app_commands.default_permissions(administrator=True)
     async def thread_list(self, interaction: discord.Interaction):
         if not self.configs:
             return await interaction.response.send_message("現在、自動スレッド設定されているチャンネルはありません。", ephemeral=True)

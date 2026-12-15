@@ -12,7 +12,7 @@ from economy.emojis import e as em, pe, set_emojis
 DB_PATH = "data/valorant_system.db"
 API_KEY = os.getenv("HENRIK_API_KEY", "")  # .env に書く
 
-# ランクロールは /settings role rank_iron 〜 rank_radiant で変えられる（economy/settings.py の RANK_KEYS）
+# ランクロールは Web ダッシュボードの「BOTの設定」で変えられる（economy/settings.py の RANK_KEYS）
 
 # --- アカウント連携用モーダル ---
 class RiotLinkModal(discord.ui.Modal, title="Riotアカウント連携"):
@@ -219,7 +219,8 @@ class ValoStats(commands.Cog):
             async with db.execute("SELECT name, tag FROM riot_users WHERE user_id = ?", (user_id,)) as cursor:
                 return await cursor.fetchone()
 
-    @app_commands.command(name="send_valo_portal", description="ポータル設置")
+    @app_commands.command(name="send_valo_portal", description="【管理者】VALORANT総合ポータルを設置します")
+    @app_commands.default_permissions(administrator=True)
     @app_commands.checks.has_permissions(administrator=True)
     async def send_portal(self, interaction: discord.Interaction):
         embed = discord.Embed(

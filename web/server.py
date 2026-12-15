@@ -255,7 +255,7 @@ class Dashboard:
 
     def member_of(self, request, admin=False) -> tuple:
         """URLのサーバーと、そこでの自分（サーバー管理権限がなければ403）。
-        admin=True はメンバーデータの書き換えなど、/data と同じく「管理者」権限が要る操作"""
+        admin=True はメンバーデータの書き換えなど、「管理者」権限が要る操作"""
         try:
             guild = self.bot.get_guild(int(request.match_info["gid"]))
         except ValueError:
@@ -417,7 +417,7 @@ class Dashboard:
         return out
 
     async def bot_settings_json(self, guild) -> dict:
-        """/settings と同じ項目（ページごと）と、選べる候補"""
+        """BOTの設定の項目（ページごと）と、選べる候補"""
         values = await bot_settings.overrides(guild.id)
 
         def found(kind, value):
@@ -506,7 +506,7 @@ class Dashboard:
         return cog
 
     async def set_vct_notify(self, request):
-        """VCT の自動お知らせの投稿先を決める（channel_id が空なら止める）。/vct notify と同じ設定"""
+        """VCT の自動お知らせの投稿先を決める（channel_id が空なら止める）"""
         guild, member = self.member_of(request)
         body = await request.json()
         kind = body.get("kind")

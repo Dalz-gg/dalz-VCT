@@ -11,7 +11,7 @@ from economy import settings
 TWITCH_CLIENT_ID = os.getenv("TWITCH_CLIENT_ID", "")
 TWITCH_ACCESS_TOKEN = os.getenv("TWITCH_ACCESS_TOKEN", "")  # channel:manage:broadcast スコープが必要
 BROADCASTER_ID = "1166398028" # TwitchのユーザーID（数字）
-# 編集を許可するロールは /settings role twitch_role で変えられる
+# 編集を許可するロールは Web ダッシュボードの「BOTの設定」で変えられる
 
 class TwitchManager(commands.Cog):
     def __init__(self, bot):
@@ -23,7 +23,7 @@ class TwitchManager(commands.Cog):
     async def cog_load(self):
         self.bot.add_view(TwitchControlView(self))
 
-    @app_commands.command(name="setup_twitch_panel", description="[管理者] Twitch配信用コントロールパネルを設置します")
+    @app_commands.command(name="setup_twitch_panel", description="【管理者】Twitch配信用コントロールパネルを設置します")
     @app_commands.default_permissions(administrator=True)
     async def setup_twitch_panel(self, interaction: discord.Interaction):
         embed = discord.Embed(

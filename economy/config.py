@@ -76,8 +76,8 @@ MAX_IMAGE_BYTES = 10 * 1024 * 1024
 # --- 実績（定義は economy/achievements.py） ---
 ACHIEVEMENT_CHECK_COOLDOWN = 20  # 秒。チャット等での実績チェックの間隔
 
-# 画像投稿で承認リクエストを出すチャンネル（/settings の項目）→ 実績ID
-# 送り先は /settings channel achievement_review_channel
+# 画像投稿で承認リクエストを出すチャンネル（BOTの設定の項目）→ 実績ID
+# 送り先は BOTの設定の achievement_review_channel
 IMAGE_ACHIEVEMENT_CHANNELS = {
     "art_channel": "artist",  # お絵描きチャンネル
     "ramen_channel": "ramen",  # ラーメンチャンネル

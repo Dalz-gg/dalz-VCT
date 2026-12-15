@@ -1,6 +1,5 @@
 import datetime
 import time
-from typing import Literal
 
 import discord
 from discord import app_commands
@@ -9,7 +8,7 @@ from discord.ext import commands
 from economy import achievements as ach_mod
 from economy import config, settings
 from economy.achievement_render import CategorySummary, Entry, render_board, render_list, render_unlock, run
-from economy.achievements import ACHIEVEMENT_MAP, ACHIEVEMENTS, CATEGORIES, CATEGORY_MAP, MANUAL_ACHIEVEMENTS
+from economy.achievements import ACHIEVEMENT_MAP, ACHIEVEMENTS, CATEGORIES, CATEGORY_MAP
 from economy.db import EconomyDB
 from economy.emojis import e, pe
 from economy.profile import resolve_equipment
@@ -318,35 +317,6 @@ class AchievementCog(commands.Cog):
         content, file = await view.render()
         view.message = await interaction.followup.send(content=content, file=file, view=view, wait=True)
 
-    @app_commands.command(name="quest", description="クエストボードを表示します（/achievement と同じ）")
-    @app_commands.describe(member="確認したいメンバー（空欄で自分）")
-    async def quest_alias(self, interaction: discord.Interaction, member: discord.Member = None):
-        await self.achievement_cmd.callback(self, interaction, member)
-
-    @app_commands.command(name="achievement_notify", description="[管理者] 実績解除の通知を送るチャンネルを設定します")
-    @app_commands.describe(mode="通知の送り先", channel="mode が「指定チャンネル」のときの送信先")
-    @app_commands.default_permissions(administrator=True)
-    async def achievement_notify(self, interaction: discord.Interaction,
-                                 mode: Literal["達成したチャンネル", "指定チャンネル", "通知しない"],
-                                 channel: discord.TextChannel = None):
-        mode_value = {"達成したチャンネル": "same", "指定チャンネル": "channel", "通知しない": "off"}[mode]
-        if mode_value == "channel" and not channel:
-            return await interaction.response.send_message(f"{e('cross')}送信先のチャンネルを指定してください。", ephemeral=True)
-        await EconomyDB.set_notify_mode(interaction.guild_id, "achievement", mode_value, channel.id if channel else None)
-        where = channel.mention if mode_value == "channel" else mode
-        await interaction.response.send_message(f"{e('check')}実績解除の通知: {where}", ephemeral=True)
-
-    @app_commands.command(name="achievement_grant", description="[管理者] 運営承認の実績を解除します（報酬も付与）")
-    @app_commands.describe(member="対象メンバー", achievement="解除する実績")
-    @app_commands.choices(achievement=[app_commands.Choice(name=a.name, value=a.id) for a in MANUAL_ACHIEVEMENTS])
-    @app_commands.default_permissions(administrator=True)
-    async def achievement_grant(self, interaction: discord.Interaction, member: discord.Member, achievement: app_commands.Choice[str]):
-        await interaction.response.defer(ephemeral=True)
-        result = await self.grant_and_announce(member, ACHIEVEMENT_MAP[achievement.value], interaction.channel)
-        if result:
-            await EconomyDB.log_admin(interaction.guild_id, interaction.user.id, member.id, "実績", f"実績「{achievement.name}」を付与")
-        msg = f"{e('check')}{member.mention} の **{achievement.name}** を解除しました。" if result else f"{e('alert')}すでに解除済みです。"
-        await interaction.followup.send(msg, ephemeral=True)
 
 
 async def setup(bot):

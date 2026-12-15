@@ -33,8 +33,10 @@ VCT ファンの Discord コミュニティ用 BOT。サイト（Dalz-gg/VCT）�
 `.env`、`tailscale/state/`、`*.db`、`data/*.json`、`data/shop/`、`data/dashboard_uploads/`、`data/font.ttf`
 （運営者のサーバーのフォルダの場所も書かない。compose では変数にしてある）
 
-## 既知の問題
-- `cogs/food.py` と `cogs/thread.py` が同じクラス名 `ThreadCog` を使っていて、food が読み込めない。
+## コマンドの決まりごと
+- ダッシュボードで設定できることは、スラッシュコマンドを作らない（ダッシュボードに寄せる）。
+- 管理用コマンドは `@app_commands.default_permissions(administrator=True)`（グループなら Group 側に付ける）で管理者だけに見せ、説明の先頭に「【管理者】」を付ける。
+- メンバーに見えるコマンドはなるべく増やさない。
 
 ## してはいけないこと
 - トークンやキーをチャットに貼らせない（Portainer の環境変数に直接入れてもらう）。
