@@ -1,4 +1,5 @@
 import discord
+from discord import app_commands
 from discord.ext import commands
 import asyncio
 import os
@@ -7,7 +8,14 @@ from dotenv import load_dotenv
 
 load_dotenv()  # .env のトークンなどを読み込む（Cogより先）
 
-from economy import emojis, shop_admin
+from economy import emojis, features, shop_admin
+
+
+class Tree(app_commands.CommandTree):
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        # ダッシュボードで OFF にした機能のコマンドは、そのサーバーでは使えない
+        return not await features.deny(interaction, features.feature_of_command(interaction.command))
+
 
 class MyBot(commands.Bot):
     def __init__(self):
@@ -17,7 +25,8 @@ class MyBot(commands.Bot):
 
         super().__init__(
             command_prefix="!",
-            intents=intents
+            intents=intents,
+            tree_cls=Tree,
         )
 
     async def setup_hook(self):

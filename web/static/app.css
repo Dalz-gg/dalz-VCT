@@ -901,3 +901,9 @@ img.spoiler { filter: blur(18px); }
 .vct-head b { display: block; font-size: 15px; }
 .vct-head small { display: block; color: var(--muted); font-size: 12px; line-height: 1.5; }
 .vct-row .actions { margin-top: auto; padding-top: 4px; justify-content: flex-start; }
+
+/* 機能の ON/OFF */
+.list-row small.feature-note { display: block; margin-top: 2px; font-size: 12px; color: var(--sub); }
+.list-row small.feature-note.warn { color: #f0b232; }
+.list-row .switch { flex: none; }
+.feature-list { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }

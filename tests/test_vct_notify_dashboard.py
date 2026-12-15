@@ -81,7 +81,8 @@ class FakeBot:
 
 
 def add_member(guild, uid, manage, bot=False):
-    m = types.SimpleNamespace(id=uid, display_name=f"user{uid}", bot=bot,
+    m = types.SimpleNamespace(id=uid, display_name=f"user{uid}", bot=bot, nick=None, guild_avatar=None,
+                              display_avatar=types.SimpleNamespace(url="https://cdn.discordapp.com/embed/avatars/0.png"),
                               guild_permissions=types.SimpleNamespace(manage_guild=manage, administrator=manage))
     guild.members.append(m)
     return m

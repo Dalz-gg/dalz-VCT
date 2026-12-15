@@ -5,7 +5,7 @@ import aiohttp
 import aiosqlite
 import asyncio
 import os
-from economy import reply, settings
+from economy import features, reply, settings
 from economy.emojis import e as em, pe, set_emojis
 
 # --- 設定 ---
@@ -195,6 +195,9 @@ class ValoPortalView(discord.ui.View):
         super().__init__(timeout=None)
         set_emojis(self, btn_link="link", btn_status="chart", btn_rank="trophy")
         self.cog = cog
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return not await features.deny(interaction, "valorant")
 
     @discord.ui.button(label="ID登録・変更", style=discord.ButtonStyle.secondary, custom_id="portal:link")
     async def btn_link(self, interaction: discord.Interaction, button: discord.ui.Button):

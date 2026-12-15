@@ -4,7 +4,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
-from economy import config, member_actions, reply
+from economy import config, features, member_actions, reply
 from economy.db import EconomyDB, LevelUp, get_level_progress, calculate_level_from_xp
 from economy.emojis import e, pe
 from economy.profile import build_profile_card
@@ -32,6 +32,9 @@ class FpPanelView(discord.ui.View):
         super().__init__(timeout=None)
         self.check_balance_button.emoji = pe("list")
 
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return not await features.deny(interaction, "economy")
+
     @discord.ui.button(label="残高を確認する", style=discord.ButtonStyle.secondary, custom_id="wallet_balance_button")
     async def check_balance_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not interaction.guild:
@@ -44,6 +47,9 @@ class LegacyWalletView(discord.ui.View):
     """財布の廃止前に設置されたパネルの「財布を作成する」ボタン用（新しいパネルには出さない）"""
     def __init__(self):
         super().__init__(timeout=None)
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return not await features.deny(interaction, "economy")
 
     @discord.ui.button(label="財布を作成する", style=discord.ButtonStyle.success, custom_id="wallet_create_button")
     async def create_wallet_button(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -93,9 +99,6 @@ class CardCog(commands.Cog):
     async def cog_unload(self):
         self.vc_tracker.cancel()
 
-    dp_group = app_commands.Group(name="fp", description="【管理者】FPの付与・没収（ロール単位もできます）", default_permissions=discord.Permissions(administrator=True))
-    xp_group = app_commands.Group(name="xp", description="【管理者】XPの付与・没収（ロール単位もできます）", default_permissions=discord.Permissions(administrator=True))
-
     async def _reply_error(self, interaction: discord.Interaction, message: str = None):
         message = message or f"{e('cross')}エラーが発生しました。"
         if interaction.response.is_done():
@@ -127,7 +130,7 @@ class CardCog(commands.Cog):
     # --- 活動記録 ---
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message):
-        if message.author.bot or not message.guild:
+        if message.author.bot or not message.guild or not await features.is_on(message.guild.id, "economy"):
             return
         level_up = await EconomyDB.record_message(message.guild.id, message.author.id, time.time())
         if level_up:
@@ -138,6 +141,8 @@ class CardCog(commands.Cog):
     @commands.Cog.listener()
     async def on_raw_reaction_add(self, payload: discord.RawReactionActionEvent):
         if not payload.guild_id or not payload.member or payload.member.bot:
+            return
+        if not await features.is_on(payload.guild_id, "economy"):
             return
         level_up = await EconomyDB.record_reaction(payload.guild_id, payload.user_id, time.time())
         guild = self.bot.get_guild(payload.guild_id)
@@ -151,6 +156,8 @@ class CardCog(commands.Cog):
         """1分ごとにVC参加者へ時間・XP・FPを加算（再起動しても取りこぼさない）"""
         self.vc_minute += 1
         for guild in self.bot.guilds:
+            if not await features.is_on(guild.id, "economy"):
+                continue
             for vc in guild.voice_channels + guild.stage_channels:
                 if vc == guild.afk_channel:
                     continue
@@ -257,81 +264,6 @@ class CardCog(commands.Cog):
             lines.append(f"{medal} <@{row['user_id']}> : **{val_str}**")
         embed = discord.Embed(title=f"{e('trophy')}ランキング: {category.name}", description="\n\n".join(lines), color=discord.Color.gold())
         await interaction.followup.send(embed=embed)
-
-    # --- FP / XP 管理 ---
-    async def _resolve_targets(self, interaction, member, role):
-        if member is None and role is None:
-            await interaction.response.send_message(f"{e('cross')}メンバーまたはロールのいずれかを指定してください。", ephemeral=True)
-            return None
-        if member and role:
-            await interaction.response.send_message(f"{e('cross')}メンバーとロールを同時に指定することはできません。", ephemeral=True)
-            return None
-        targets = [member] if member else [m for m in role.members if not m.bot]
-        if not targets:
-            await interaction.response.send_message(f"{e('cross')}対象メンバーが見つかりません。", ephemeral=True)
-            return None
-        return targets
-
-    async def _process_dp(self, interaction, amount, mode, member, role):
-        if amount < 0:
-            return await interaction.response.send_message(f"{e('cross')}負の値は指定できません。", ephemeral=True)
-        targets = await self._resolve_targets(interaction, member, role)
-        if not targets:
-            return
-        await interaction.response.defer()
-        await EconomyDB.set_dp_bulk(interaction.guild.id, [t.id for t in targets], amount, mode, reason=f"admin:{interaction.user.id}")
-        action = {"add": "付与", "remove": "没収", "set": "設定"}[mode]
-        await EconomyDB.log_admin(interaction.guild.id, interaction.user.id, member.id if member else None, "FP",
-                                  f"{amount:,} FP を{action}（{'ロール ' + role.name if role else member.display_name}・{len(targets)}人）")
-        embed = discord.Embed(
-            title=f"{e('points')}FP 操作完了",
-            description=f"{(member or role).mention} の FPを**{action}**しました。",
-            color=discord.Color.green()
-        )
-        embed.add_field(name="指定数", value=f"{amount:,} {P}", inline=True)
-        embed.add_field(name="対象人数", value=f"{len(targets)} 人", inline=True)
-        await interaction.followup.send(embed=embed)
-
-    @dp_group.command(name="add", description="【管理者】指定したメンバーまたはロールにFPを付与します")
-    @app_commands.describe(amount="付与する量", member="対象のメンバー", role="対象のロール")
-    async def dp_add(self, interaction: discord.Interaction, amount: int, member: discord.Member = None, role: discord.Role = None):
-        await self._process_dp(interaction, amount, "add", member, role)
-
-    @dp_group.command(name="remove", description="【管理者】指定したメンバーまたはロールからFPを没収します")
-    @app_commands.describe(amount="没収する量", member="対象のメンバー", role="対象のロール")
-    async def dp_remove(self, interaction: discord.Interaction, amount: int, member: discord.Member = None, role: discord.Role = None):
-        await self._process_dp(interaction, amount, "remove", member, role)
-
-    @dp_group.command(name="set", description="【管理者】指定したメンバーまたはロールのFPを指定値に上書きします")
-    @app_commands.describe(amount="設定する値", member="対象のメンバー", role="対象のロール")
-    async def dp_set(self, interaction: discord.Interaction, amount: int, member: discord.Member = None, role: discord.Role = None):
-        await self._process_dp(interaction, amount, "set", member, role)
-
-    async def _process_xp(self, interaction, amount, member, role):
-        if amount == 0:
-            return await interaction.response.send_message(f"{e('cross')}0以外を指定してください。", ephemeral=True)
-        targets = await self._resolve_targets(interaction, member, role)
-        if not targets:
-            return
-        await interaction.response.defer()
-        for t in targets:
-            lu = await EconomyDB.grant_xp(interaction.guild.id, t.id, amount, reason=f"admin:{interaction.user.id}")
-            if lu:
-                await self.notify_level_up(interaction.guild, lu, interaction.channel)
-        verb = "付与" if amount > 0 else "没収"
-        await EconomyDB.log_admin(interaction.guild.id, interaction.user.id, member.id if member else None, "XP",
-                                  f"{abs(amount):,} XP を{verb}（{'ロール ' + role.name if role else member.display_name}・{len(targets)}人）")
-        await interaction.followup.send(f"{e('check')}{(member or role).mention} の XP を **{abs(amount):,}** {verb}しました。（{len(targets)}人）")
-
-    @xp_group.command(name="add", description="【管理者】指定したメンバーまたはロールにXPを付与します")
-    @app_commands.describe(amount="付与する量", member="対象のメンバー", role="対象のロール")
-    async def xp_add(self, interaction: discord.Interaction, amount: app_commands.Range[int, 1], member: discord.Member = None, role: discord.Role = None):
-        await self._process_xp(interaction, amount, member, role)
-
-    @xp_group.command(name="remove", description="【管理者】指定したメンバーまたはロールからXPを没収します")
-    @app_commands.describe(amount="没収する量", member="対象のメンバー", role="対象のロール")
-    async def xp_remove(self, interaction: discord.Interaction, amount: app_commands.Range[int, 1], member: discord.Member = None, role: discord.Role = None):
-        await self._process_xp(interaction, -amount, member, role)
 
 
 async def setup(bot):
