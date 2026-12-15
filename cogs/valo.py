@@ -7,6 +7,7 @@ import asyncio
 import datetime
 import traceback
 import re
+import time
 import aiosqlite
 from economy import settings
 from economy.emojis import e as em, pe, set_emojis
@@ -17,6 +18,8 @@ MENTION_CONFIG_PATH = "data/mention_config.json"
 PANEL_CONFIG_PATH = "data/panel_config.json"
 RECRUIT_HISTORY_PATH = "data/recruit_history.json"
 EMOJI_CONFIG_PATH = "data/rank_emojis.json"
+ACTIVE_PATH = "data/rank_recruit_active.json"  # 募集中のデータ（BOTを再起動しても続ける）
+RECRUIT_SECONDS = 3600  # 募集は作ってから1時間で締め切る
 
 # VALORANT専用VCを作成するカテゴリーは Web ダッシュボードの「BOTの設定」で変えられる
 
@@ -65,6 +68,49 @@ def get_rank_file_path(rank_name):
             return p
     return None
 
+def parse_rank(rank_name):
+    """"Gold 2" → ("gold", 2)、"Radiant" → ("radiant", None)。分からなければ (None, None)"""
+    if not rank_name:
+        return None, None
+    parts = rank_name.strip().split()
+    tier = parts[0].lower()
+    if parts[0] not in TRANS_JP:
+        return None, None
+    div = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else None
+    return tier, div
+
+
+def rank_json(rank_name):
+    tier, div = parse_rank(rank_name)
+    return {"tier": tier, "division": div, "label": translate_rank(rank_name) if tier else None}
+
+
+async def lookup_rank(guild, member):
+    """登録済みのランク（/rank で連携した最新のランク）。無ければランクロールのランク（数字なし）"""
+    try:
+        async with aiosqlite.connect(DB_PATH) as db:
+            async with db.execute("SELECT last_rank FROM riot_users WHERE user_id = ? OR user_id = ?", (member.id, str(member.id))) as cur:
+                row = await cur.fetchone()
+                if row and row[0]:
+                    return row[0]
+    except Exception as e:
+        print(f"⚠️ [DBエラー] {e}")
+    role_ids = {r.id for r in getattr(member, "roles", [])}
+    for tier, key in settings.RANK_KEYS.items():
+        rid = await settings.get_id(guild.id, key)
+        if rid and rid in role_ids:
+            return tier
+    return None
+
+
+class RecruitError(Exception):
+    """参加できなかった理由（code は サイトAPI のエラーコード、str はそのまま見せる文）"""
+
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
+
 class RankRecruit(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
@@ -76,8 +122,32 @@ class RankRecruit(commands.Cog):
         panel_data = self.load_json(PANEL_CONFIG_PATH)
         self.panel_message_id = panel_data.get("message_id")
         self.panel_channel_id = panel_data.get("channel_id")
-        
+        self.load_active()
+
+    async def cog_load(self):
         self.check_loop.start()
+
+    def cog_unload(self):
+        self.check_loop.cancel()
+
+    # --- 募集中のデータの保存（JSONではキーが文字列になるので、読むときに数字へ戻す） ---
+    def load_active(self):
+        self.active_recruitments = {}
+        for k, v in self.load_json(ACTIVE_PATH).items():
+            try:
+                v["participants"] = [p if p == "reserved" else int(p) for p in v.get("participants", [])]
+                v["author_id"] = int(v["author_id"])
+                v["user_ranks"] = {str(uid): r for uid, r in (v.get("user_ranks") or {}).items()}
+                v["created_at"] = float(v.get("created_at") or time.time())
+                self.active_recruitments[int(k)] = v
+            except (KeyError, TypeError, ValueError):
+                continue
+
+    def save_active(self):
+        try:
+            self.save_json(ACTIVE_PATH, {str(k): v for k, v in self.active_recruitments.items()})
+        except OSError as e:
+            print(f"募集データの保存エラー: {e}")
 
     def load_json(self, path):
         if os.path.exists(path):
@@ -87,28 +157,36 @@ class RankRecruit(commands.Cog):
         return {}
 
     def save_json(self, path, data):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=4, ensure_ascii=False)
 
     @tasks.loop(minutes=1)
     async def check_loop(self):
-        now = datetime.datetime.now()
+        now = time.time()
+        before = len(self.active_recruitments)
         for msg_id, data in list(self.active_recruitments.items()):
-            if not data.get("closed") and now - data["created_at"] > datetime.timedelta(hours=1):
+            if not data.get("closed") and now - data["created_at"] > RECRUIT_SECONDS:
                 await self.close_recruitment(msg_id, "期限切れ")
 
             if data.get("closed"):
                 if data.get("is_temp_vc"):
                     vc = self.bot.get_channel(data["vc_id"])
-                    if vc:
-                        if len(vc.members) == 0:
-                            try:
-                                await vc.delete()
-                                del self.active_recruitments[msg_id]
-                            except: pass
+                    if not vc:
+                        self.active_recruitments.pop(msg_id, None)
+                    elif len(vc.members) == 0:
+                        try:
+                            await vc.delete()
+                            self.active_recruitments.pop(msg_id, None)
+                        except: pass
                 else:
-                    if msg_id in self.active_recruitments:
-                        del self.active_recruitments[msg_id]
+                    self.active_recruitments.pop(msg_id, None)
+        if len(self.active_recruitments) != before:
+            self.save_active()
+
+    @check_loop.before_loop
+    async def before_check_loop(self):
+        await self.bot.wait_until_ready()
 
     # 変更箇所: 特定のカテゴリー内で "VALORANT" の番号のみをカウントする
     async def get_next_vc_number(self, guild, category=None):
@@ -157,6 +235,7 @@ class RankRecruit(commands.Cog):
         data = self.active_recruitments.get(msg_id)
         if not data or data.get("closed"): return
         data["closed"] = True
+        self.save_active()
         try:
             channel = self.bot.get_channel(data["post_channel_id"])
             if not channel: return
@@ -171,18 +250,134 @@ class RankRecruit(commands.Cog):
             new_embed = discord.Embed(title=new_title, description=new_desc, color=discord.Color.dark_gray())
             
             # 募集主のランク画像を毎回アタッチし直すことで確実なリンクを保証する
-            author_rank = data["user_ranks"].get(data["author_id"]) if data and "user_ranks" in data else None
-            file_path = get_rank_file_path(author_rank)
-            file_objs = [discord.File(file_path, filename="rank.png")] if file_path else []
-
-            if file_path:
-                new_embed.set_thumbnail(url="attachment://rank.png")
+            file_objs = self.thumb_files(data, new_embed)
 
             if interaction and not interaction.response.is_done():
                 await interaction.response.edit_message(embed=new_embed, attachments=file_objs, view=None)
             else:
                 await msg.edit(embed=new_embed, attachments=file_objs, view=None)
         except: pass
+
+    # ==========================================
+    # 参加（Discord のボタンとサイトの両方から使う）
+    # ==========================================
+    def thumb_files(self, data, embed):
+        """募集主のランク画像を毎回添付し直す（添付し直さないとサムネが消える）"""
+        file_path = get_rank_file_path(data["user_ranks"].get(str(data["author_id"])))
+        if not file_path:
+            return []
+        embed.set_thumbnail(url="attachment://rank.png")
+        return [discord.File(file_path, filename="rank.png")]
+
+    def build_embed(self, data, title=None, color=None):
+        """募集の Embed（参加者の一覧）と添付ファイル"""
+        p_lines = []
+        for uid in data["participants"]:
+            if uid == "reserved":
+                p_lines.append("- 予約済")
+            else:
+                p_lines.append(f"- <@{uid}> {get_rank_emoji(self, data['user_ranks'].get(str(uid)))}")
+        embed = discord.Embed(title=title if title is not None else data.get("title"), color=color or 0x4169e1)
+        schedule_disp = f"\n**開始時間** : {data.get('scheduled_time')}" if data.get("scheduled_time") else ""
+        link_disp = f"\n\n{data['vc_link']}" if data.get("vc_link") else ""
+        embed.description = (f"# [ {len(data['participants'])} / {data['max_players']} ] {data['formation_name']}\n\n" + schedule_disp
+                             + "\n\n**【参加者】**\n" + "\n".join(p_lines) + link_disp)
+        return embed, self.thumb_files(data, embed)
+
+    async def add_participant(self, msg_id, member, rank):
+        """参加者に加えて、専用VCに入れるようにする。できないときは RecruitError"""
+        data = self.active_recruitments.get(msg_id)
+        if not data or data.get("closed"):
+            raise RecruitError("closed", "この募集はすでに終了しています。")
+        if member.id in data["participants"]:
+            raise RecruitError("already_joined", "既に参加しています。")
+        if len(data["participants"]) >= data["max_players"]:
+            raise RecruitError("full", "満員です。")
+        if not rank:
+            link = await settings.channel_link(member.guild, "rank_register_channel")
+            where = f"先に {link} から" if link else "先に"
+            raise RecruitError("no_rank", f"ランクデータが見つかりません。{where}ランクを設定（更新）してください。")
+        data["participants"].append(member.id)
+        data["user_ranks"][str(member.id)] = rank
+        self.save_active()
+        if data.get("vc_id"):
+            vc = self.bot.get_channel(data["vc_id"])
+            if vc:
+                try:
+                    await vc.set_permissions(member, view_channel=True, connect=True)
+                    await vc.send(f"{member.mention} さんが参加しました！")
+                except discord.HTTPException as e:
+                    print(f"募集VCの権限エラー: {e}")
+        return data
+
+    async def refresh_message(self, msg_id):
+        """募集メッセージを今の参加者で書き直す（満員なら締め切る）。サイトから参加したとき用"""
+        data = self.active_recruitments.get(msg_id)
+        if not data:
+            return
+        full = len(data["participants"]) >= data["max_players"]
+        channel = self.bot.get_channel(data["post_channel_id"])
+        msg = None
+        if channel:
+            try:
+                msg = await channel.fetch_message(msg_id)
+            except discord.HTTPException:
+                msg = None
+        old = msg.embeds[0] if msg and msg.embeds else None
+        embed, files = self.build_embed(data, title=old.title if old else None, color=old.color if old else None)
+        if full:
+            await self.close_recruitment(msg_id, "満員", final_embed=embed)  # メッセージが消えていても締め切る
+        elif msg:
+            try:
+                await msg.edit(embed=embed, attachments=files)
+            except discord.HTTPException:
+                pass
+
+    # ==========================================
+    # サイト（VCT FAN）に見せる形
+    # ==========================================
+    def open_recruits(self, guild):
+        """このサーバーの募集中（新しい順）"""
+        out = []
+        for msg_id, data in self.active_recruitments.items():
+            if data.get("closed"):
+                continue
+            channel = self.bot.get_channel(data["post_channel_id"])
+            if not channel or getattr(channel, "guild", None) is None or channel.guild.id != guild.id:
+                continue
+            out.append((msg_id, data, channel))
+        out.sort(key=lambda x: x[1]["created_at"], reverse=True)
+        return out
+
+    def recruit_json(self, guild, msg_id, data, channel, viewer=None):
+        """viewer（サーバーのメンバー）がいるときだけ名前・アイコンを入れる。いなければランクと人数だけ"""
+        vc = self.bot.get_channel(data["vc_id"]) if data.get("vc_id") else None
+        slots = []
+        for uid in data["participants"]:
+            if uid == "reserved":
+                slots.append({"kind": "reserved"})
+                continue
+            slot = {"kind": "member", "host": uid == data["author_id"], "rank": rank_json(data["user_ranks"].get(str(uid)))}
+            if viewer is not None:
+                m = guild.get_member(uid)
+                slot.update(id=str(uid), name=m.display_name if m else "（退出したメンバー）",
+                            avatar=m.display_avatar.replace(size=64).url if m else None)
+            slots.append(slot)
+        mode = "new" if data.get("is_temp_vc") else "current" if data.get("vc_id") else "ingame"
+        return {
+            "id": str(msg_id),
+            "title": data.get("title"),
+            "formation": data["formation_name"],
+            "max_players": data["max_players"],
+            "count": len(data["participants"]),
+            "scheduled_time": data.get("scheduled_time"),
+            "created_at": data["created_at"],
+            "expires_at": data["created_at"] + RECRUIT_SECONDS,
+            "vc": {"mode": mode, "name": vc.name if vc else None},
+            "slots": slots,
+            "message_url": f"https://discord.com/channels/{guild.id}/{channel.id}/{msg_id}",
+            "joined": viewer is not None and viewer.id in data["participants"],
+        }
 
     @app_commands.command(name="setup_rank_recruit", description="【管理者】ランク募集パネルを設置します")
     @app_commands.default_permissions(administrator=True)
@@ -244,19 +439,8 @@ class StartView(discord.ui.View):
             if data["author_id"] == interaction.user.id and not data.get("closed"):
                 return await interaction.response.send_message(f"{em('alert')}すでに募集中です。現在の募集を終了してから新しく作成してください。", ephemeral=True)
 
-        user_rank = None
-        try:
-            async with aiosqlite.connect(DB_PATH) as db:
-                async with db.execute(
-                    "SELECT last_rank FROM riot_users WHERE user_id = ? OR user_id = ?", 
-                    (interaction.user.id, str(interaction.user.id))
-                ) as cursor:
-                    row = await cursor.fetchone()
-                    if row:
-                        user_rank = row[0]
-        except Exception as e:
-            print(f"⚠️ [DBエラー] {e}")
-        
+        user_rank = await lookup_rank(interaction.guild, interaction.user)
+
         if not user_rank:
             link = await settings.channel_link(interaction.guild, "rank_register_channel")
             where = f"先に {link} から" if link else "先に"
@@ -502,14 +686,16 @@ async def create_recruitment(cog, interaction, max_p, form, user_rank, title, ro
         "max_players": max_p, 
         "formation_name": form, 
         "vc_id": vc_id, 
-        "created_at": datetime.datetime.now(), 
-        "post_channel_id": interaction.channel_id, 
-        "user_ranks": {interaction.user.id: user_rank}, 
+        "created_at": time.time(),
+        "post_channel_id": interaction.channel_id,
+        "title": title,
+        "user_ranks": {str(interaction.user.id): user_rank},
         "vc_link": vc_link if vc_mode != "ingame" else "",
         "scheduled_time": scheduled_time,
         "is_temp_vc": is_temp_vc
     }
-    
+    cog.save_active()
+
     await cog.move_setup_panel(interaction.channel)
     
     try: await parent_interaction.delete_original_response()
@@ -563,71 +749,25 @@ class ControlView(discord.ui.View):
 
     @discord.ui.button(label="参加する", style=discord.ButtonStyle.success, custom_id="rank_rec:join")
     async def join(self, interaction: discord.Interaction, button: discord.ui.Button):
-        data = self.cog.active_recruitments.get(interaction.message.id)
-        if not data or data.get("closed"):
-            return await interaction.response.send_message(f"{em('cross')}この募集はすでに終了しているか、Botの再起動によりデータがリセットされました。", ephemeral=True)
-            
-        if interaction.user.id in data["participants"]: return await interaction.response.send_message("既に参加しています。", ephemeral=True)
-        if len(data["participants"]) >= data["max_players"]: return await interaction.response.send_message("満員です。", ephemeral=True)
-        
-        user_rank = None
+        msg_id = interaction.message.id
+        if msg_id not in self.cog.active_recruitments:
+            return await interaction.response.send_message(f"{em('cross')}この募集はすでに終了しています。", ephemeral=True)
+        rank = await lookup_rank(interaction.guild, interaction.user)
         try:
-            async with aiosqlite.connect(DB_PATH) as db:
-                async with db.execute(
-                    "SELECT last_rank FROM riot_users WHERE user_id = ? OR user_id = ?", 
-                    (interaction.user.id, str(interaction.user.id))
-                ) as cursor:
-                    row = await cursor.fetchone()
-                    if row:
-                        user_rank = row[0]
-        except Exception as e:
-            print(f"⚠️ [DBエラー] {e}")
-        
-        if not user_rank:
-            link = await settings.channel_link(interaction.guild, "rank_register_channel")
-            where = f"先に {link} から" if link else "先に"
-            return await interaction.response.send_message(f"{em('cross')}ランクデータが見つかりません。{where}ランクを設定（更新）してください。", ephemeral=True)
+            data = await self.cog.add_participant(msg_id, interaction.user, rank)
+        except RecruitError as err:
+            return await interaction.response.send_message(f"{em('cross')}{err}", ephemeral=True)
 
-        data["participants"].append(interaction.user.id)
-        data["user_ranks"][interaction.user.id] = user_rank
-        
-        if data["vc_id"]:
-            vc = self.cog.bot.get_channel(data["vc_id"])
-            if vc:
-                await vc.set_permissions(interaction.user, view_channel=True, connect=True)
-                await vc.send(f"{interaction.user.mention} さんが参加しました！")
-        
         try:
             if data["vc_link"]:
                 await interaction.user.send(f"{em('check')}参加しました！\n{data['vc_link']}")
         except: pass
-        
-        old_embed = interaction.message.embeds[0]
-        p_lines = []
-        for uid in data["participants"]:
-            if uid == "reserved":
-                p_lines.append("- 予約済")
-            else:
-                p_lines.append(f"- <@{uid}> {get_rank_emoji(self.cog, data['user_ranks'].get(uid))}")
-        
-        p_list = "\n".join(p_lines)
-        updated_embed = discord.Embed(title=old_embed.title, color=old_embed.color)
-        schedule_disp = f"\n**開始時間** : {data.get('scheduled_time')}" if data.get('scheduled_time') else ""
-        link_disp = f"\n\n{data['vc_link']}" if data['vc_link'] else ""
-        updated_embed.description = f"# [ {len(data['participants'])} / {data['max_players']} ] {data['formation_name']}\n\n" + schedule_disp + "\n\n**【参加者】**\n" + p_list + link_disp
-        
-        # 募集主のランク画像を毎回確実にアタッチし直す
-        author_rank = data["user_ranks"].get(data["author_id"]) if data else None
-        file_path = get_rank_file_path(author_rank)
-        file_objs = [discord.File(file_path, filename="rank.png")] if file_path else []
 
-        if file_path:
-            updated_embed.set_thumbnail(url="attachment://rank.png")
-        
-        if len(data["participants"]) >= data["max_players"]: 
-            await self.cog.close_recruitment(interaction.message.id, "満員", interaction=interaction, final_embed=updated_embed)
-        else: 
-            # 修正箇所: 常にファイルオブジェクトを再添付してサムネを維持しつつメッセージを更新
+        old_embed = interaction.message.embeds[0]
+        updated_embed, file_objs = self.cog.build_embed(data, title=old_embed.title, color=old_embed.color)
+        if len(data["participants"]) >= data["max_players"]:
+            await self.cog.close_recruitment(msg_id, "満員", interaction=interaction, final_embed=updated_embed)
+        else:
             await interaction.response.edit_message(embed=updated_embed, attachments=file_objs)
 
     @discord.ui.button(label="取り消す", style=discord.ButtonStyle.danger, custom_id="rank_rec:cancel")
@@ -643,4 +783,4 @@ async def setup(bot):
     cog = RankRecruit(bot)
     await bot.add_cog(cog)
     bot.add_view(StartView(cog))
-    bot.add_view(ControlView(cog))
+    bot.add_view(ControlView(cog))  # 再起動後も募集の「参加する」「取り消す」を使えるように

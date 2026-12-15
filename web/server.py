@@ -21,7 +21,7 @@ from aiohttp import web
 from PIL import Image
 
 from economy import achievements as ach_mod
-from economy import config, member_admin, shop_admin
+from economy import config, member_admin, rank_roles, shop_admin
 from economy.member_actions import ledger_label
 from economy import compose
 from economy import settings as bot_settings
@@ -154,6 +154,7 @@ class Dashboard:
             web.post("/api/guilds/{gid}/intro", self.set_intro),
             web.post("/api/guilds/{gid}/panels", self.add_panel),
             web.post("/api/guilds/{gid}/bot-settings", self.set_bot_setting),
+            web.post("/api/guilds/{gid}/rank-roles", self.create_rank_roles),
             web.get("/api/guilds/{gid}/posts", self.list_posts),
             web.post("/api/guilds/{gid}/posts", self.save_post),
             web.get("/api/guilds/{gid}/posts/{pid}", self.get_post),
@@ -438,6 +439,19 @@ class Dashboard:
         staff = [{"id": str(m.id), "name": m.display_name} for m in guild.members
                  if not m.bot and m.guild_permissions.manage_guild]
         return {"pages": pages, "roles": roles, "categories": categories, "staff": staff}
+
+    async def create_rank_roles(self, request):
+        """アイアン〜レディアントのランクロールをまとめて作り、設定に入れる"""
+        guild, member = self.member_of(request)
+        if not guild.me.guild_permissions.manage_roles:
+            raise _http_error(400, "BOTに「ロールの管理」権限がありません。サーバー設定のロールでBOTに付けてください。")
+        try:
+            r = await rank_roles.create_rank_roles(guild, reason=f"ダッシュボード（{member.display_name}）")
+        except discord.Forbidden:
+            raise _http_error(400, "ロールを作れませんでした。BOTのロールを、ほかのロールより上に移してください。")
+        parts = [f"作成 {len(r['created'])}", f"既存を使用 {len(r['linked'])}", f"設定済み {len(r['kept'])}"]
+        await self.log(guild, member, "設定", "ランクロールをまとめて作成（" + "・".join(parts) + "）")
+        return ok(result=r, message="ランクロール: " + "・".join(parts))
 
     async def set_bot_setting(self, request):
         guild, member = self.member_of(request)
