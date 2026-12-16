@@ -179,3 +179,36 @@ def test_send_latest_news(tmp_path, monkeypatch):
         assert embed.title == "新しい記事"
         assert not embed.fields  # 埋め込みはフィールドを使わない
     run(tmp_path, body, monkeypatch)
+
+
+def test_news_loop_sends_articles_added_late(tmp_path, monkeypatch):
+    """発表日(公開日)から数日たってサイトに入った記事も流す。7日より前のものは流さない"""
+    now = 1_800_000_000.0
+    day = 86400
+    iso = lambda t: __import__("datetime").datetime.fromtimestamp(t, __import__("datetime").timezone.utc).isoformat()
+    feed = [{"id": "old", "title": "前からある記事", "url": "https://example.com/news/old", "published": iso(now - 10 * day)}]
+
+    async def fake_news(session):
+        return list(feed)
+
+    async def fake_image(session, url):
+        return None
+
+    monkeypatch.setattr(vct.client, "fetch_news", fake_news)
+    monkeypatch.setattr(vct.client, "fetch_og_image", fake_image)
+    monkeypatch.setattr(vct.time, "time", lambda: now)
+
+    async def body(client, guild, cog):
+        await call(client, "POST", "/vct-notify", json={"kind": "news", "channel_id": str(NEWS_CH)})
+        sent = guild.get_channel(NEWS_CH).sent
+        await cog.news_loop.coro(cog)  # 初回は今ある記事を「見た」にするだけ
+        assert sent == []
+        feed[:0] = [
+            {"id": "late", "title": "3日前に発表・今日入った記事", "url": "https://example.com/news/late", "published": iso(now - 3 * day)},
+            {"id": "stale", "title": "8日前の記事", "url": "https://example.com/news/stale", "published": iso(now - 8 * day)},
+        ]
+        await cog.news_loop.coro(cog)
+        assert [e.title for _, e in sent] == ["3日前に発表・今日入った記事"]
+        await cog.news_loop.coro(cog)  # 同じ記事は2回流さない
+        assert len(sent) == 1
+    run(tmp_path, body, monkeypatch)
