@@ -218,6 +218,19 @@ CREATE TABLE IF NOT EXISTS member_daily (
     dp INTEGER NOT NULL DEFAULT 0,  -- その日に稼いだFP（購入などの支出・運営の編集・返金は数えない）
     PRIMARY KEY (guild_id, user_id, date)
 );
+-- 絵文字の記録（日本時間の日ごと・絵文字ごと）。マイページの「マイデータ」用で、この表ができた日から貯まる
+-- emoji: サーバー絵文字は "c:<ID>"、ふつうの絵文字はその文字。messages は「その絵文字を使ったメッセージの数」
+CREATE TABLE IF NOT EXISTS member_emoji_daily (
+    guild_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    date TEXT NOT NULL,
+    emoji TEXT NOT NULL,
+    name TEXT NOT NULL DEFAULT '',          -- サーバー絵文字の名前（最後に使ったときの名前）
+    animated INTEGER NOT NULL DEFAULT 0,
+    messages INTEGER NOT NULL DEFAULT 0,
+    reactions INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (guild_id, user_id, date, emoji)
+);
 """
 
 # 名前 / 性格を一言で / 好きなゲーム / 遊べる時間・プレイスタイル / ひとこと
@@ -233,7 +246,7 @@ EDITABLE_COLUMNS = ("xp", "dp", "messages", "reactions", "vc_seconds", "daily_to
 RESET_PARTS = {
     "xp": ("XP・レベル", {"xp": 0}),
     "dp": ("FP", {"dp": 0}),
-    "stats": ("統計（メッセージ・リアクション・VC時間）", {"messages": 0, "reactions": 0, "vc_seconds": 0}),
+    "stats": ("統計（メッセージ・リアクション・VC時間・絵文字）", {"messages": 0, "reactions": 0, "vc_seconds": 0}),
     "daily": ("デイリー（回数・連続記録）", {"last_daily_at": None, "daily_streak": 0, "daily_total": 0, "best_streak": 0}),
     "achievements": ("実績", {}),
     "items": ("所持アイテム（装備も外す）", {col: None for col in EQUIP_COLUMNS.values()}),
@@ -511,23 +524,63 @@ class EconomyDB:
             await db.close()
 
     @staticmethod
-    async def record_vc_minute(gid, user_ids, minute_counter: int):
-        """VCにいるメンバーに1分ぶんの時間とXPを加算。FPは数分に1回"""
+    async def record_vc_seconds(gid, seconds_by_user: dict) -> list:
+        """VCにいた時間（秒）を足す。XP は1分ごと、FP は数分ごと（足す前と後で何分の区切りをまたいだかで決める）"""
         gid = str(gid)
         dp_amount, every = config.DP_PER_VC_MINUTES
-        give_dp = minute_counter % every == 0
         level_ups = []
         db = await EconomyDB._connect()
         try:
-            for uid in map(str, user_ids):
-                await EconomyDB._ensure_member(db, gid, uid)
-                await db.execute("UPDATE members SET vc_seconds = vc_seconds + 60 WHERE guild_id = ? AND user_id = ?", (gid, uid))
-                await EconomyDB._bump_daily(db, gid, uid, vc_seconds=60)
-                lu = await EconomyDB._grant_xp(db, gid, uid, config.XP_PER_VC_MINUTE, dp_amount if give_dp else 0, "vc")
-                if lu:
-                    level_ups.append(lu)
+            for uid, seconds in seconds_by_user.items():
+                seconds = int(seconds)
+                if seconds <= 0:
+                    continue
+                uid = str(uid)
+                member = await EconomyDB._fetch_member(db, gid, uid)
+                before = max(0, member["vc_seconds"])
+                after = before + seconds
+                await db.execute("UPDATE members SET vc_seconds = vc_seconds + ? WHERE guild_id = ? AND user_id = ?", (seconds, gid, uid))
+                await EconomyDB._bump_daily(db, gid, uid, vc_seconds=seconds)
+                minutes = after // 60 - before // 60
+                dp = (after // (60 * every) - before // (60 * every)) * dp_amount
+                if minutes or dp:
+                    lu = await EconomyDB._grant_xp(db, gid, uid, minutes * config.XP_PER_VC_MINUTE, dp, "vc")
+                    if lu:
+                        level_ups.append(lu)
             await db.commit()
             return level_ups
+        finally:
+            await db.close()
+
+    @staticmethod
+    async def record_emojis(gid, uid, emojis, kind: str, now: datetime.datetime = None):
+        """絵文字を使った記録。emojis は [(emoji, name, animated), ...]、kind は messages か reactions"""
+        if kind not in ("messages", "reactions") or not emojis:
+            return
+        gid, uid, date = str(gid), str(uid), jst_date(now)
+        db = await EconomyDB._connect()
+        try:
+            for emoji, name, animated in emojis:
+                await db.execute(
+                    f"INSERT INTO member_emoji_daily (guild_id, user_id, date, emoji, name, animated, {kind}) VALUES (?, ?, ?, ?, ?, ?, 1) "
+                    f"ON CONFLICT(guild_id, user_id, date, emoji) DO UPDATE SET {kind} = {kind} + 1, name = excluded.name, animated = excluded.animated",
+                    (gid, uid, date, emoji, name or "", int(bool(animated)))
+                )
+            await db.commit()
+        finally:
+            await db.close()
+
+    @staticmethod
+    async def get_emoji_activity(gid, uid, since: str) -> list[dict]:
+        """絵文字の記録（since 以降・日付の古い順）"""
+        db = await EconomyDB._connect()
+        try:
+            async with db.execute(
+                "SELECT date, emoji, name, animated, messages, reactions FROM member_emoji_daily "
+                "WHERE guild_id = ? AND user_id = ? AND date >= ? ORDER BY date",
+                (str(gid), str(uid), since)
+            ) as cur:
+                return [dict(r) for r in await cur.fetchall()]
         finally:
             await db.close()
 
@@ -1003,6 +1056,8 @@ class EconomyDB:
                     await EconomyDB._change_dp(db, gid, uid, -member["dp"], f"admin_reset:{admin_id}")
                 await db.execute("DELETE FROM members WHERE guild_id = ? AND user_id = ?", (gid, uid))
                 await db.execute("DELETE FROM member_daily WHERE guild_id = ? AND user_id = ?", (gid, uid))
+            if part in ("stats", "all"):
+                await db.execute("DELETE FROM member_emoji_daily WHERE guild_id = ? AND user_id = ?", (gid, uid))
             if part in ("achievements", "all"):
                 await db.execute("DELETE FROM achievements WHERE guild_id = ? AND user_id = ?", (gid, uid))
             if part in ("items", "all"):
@@ -1032,6 +1087,8 @@ class EconomyDB:
         try:
             async with db.execute("SELECT COUNT(*) FROM members WHERE guild_id = ?", (gid,)) as cur:
                 count = (await cur.fetchone())[0]
+            if part in ("stats", "all"):
+                await db.execute("DELETE FROM member_emoji_daily WHERE guild_id = ?", (gid,))
             if part in ("achievements", "all"):
                 await db.execute("DELETE FROM achievements WHERE guild_id = ?", (gid,))
             if part in ("items", "all"):

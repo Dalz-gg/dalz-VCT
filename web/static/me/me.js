@@ -364,7 +364,7 @@ function MeQuick(achCount) {
       extra: ach ? h("span", { class: "mb-nav-meta" }, h("span", { class: "mb-nav-ml", text: "解除" }), h("b", { text: n(ach.done) }),
         h("small", { text: `/ ${n(ach.total)}` }),
         ach.total ? h("span", { class: "mb-pbar mb-nav-bar", "aria-hidden": "true" }, h("i", { style: { width: `${(achP * 100).toFixed(1)}%` } })) : null) : null } : null,
-    { p: "data", en: "My Data", jp: "マイデータ", d: "FP の履歴・活動グラフ・試合予想" },
+    { p: "data", en: "My Data", jp: "マイデータ", d: "FP の履歴・活動グラフ・絵文字・試合予想" },
   ].filter(Boolean);
   return h("nav", { class: "mb-nav mb-nav--grid", "aria-label": "マイページのメニュー" }, items.map((x, i) =>
     h("a", { class: "mb-nav-a", href: href(x.p) },
@@ -1041,8 +1041,8 @@ function Summary30(hist) {
     h("dt", { text: l }), h("dd", {}, h("b", {}, v), h("small", { text: u })), note ? h("dd", { class: "mb-sum-note", text: note }) : null)));
 }
 
-const METRICS = [["messages", "メッセージ", "件"], ["vc", "ボイス", "分"], ["xp", "XP", "XP"], ["dp", "FP", "FP"]];
-const val = (d, k) => (k === "vc" ? Math.round((d.vc_seconds || 0) / 60) : k === "messages" ? d.messages || 0 : k === "xp" ? d.xp || 0 : d.dp || 0);
+const METRICS = [["messages", "メッセージ", "件"], ["vc", "ボイス", "分"], ["emojis", "絵文字", "回"], ["xp", "XP", "XP"], ["dp", "FP", "FP"]];
+const val = (d, k) => (k === "vc" ? Math.round((d.vc_seconds || 0) / 60) : k === "messages" ? d.messages || 0 : k === "emojis" ? d.emojis || 0 : k === "xp" ? d.xp || 0 : d.dp || 0);
 const mdDate = (date) => `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))}`;
 const dowDate = (date) => DOW[new Date(`${date}T00:00:00Z`).getUTCDay()];
 function niceMax(x) {
@@ -1054,62 +1054,121 @@ function niceMax(x) {
 const fmtVc = (min) => (min >= 60 ? `${Math.floor(min / 60)}時間${min % 60 ? `${min % 60}分` : ""}` : `${min}分`);
 const fmtMetric = (v, k) => (k === "vc" ? fmtVc(v) : `${n(v)} ${METRICS.find((m) => m[0] === k)[2]}`);
 
-function ActivityChart(daily) {
-  const days = daily.slice(-30);
-  let k = "messages";
+/** 日ごとの棒グラフ（30日の活動・絵文字の推移で使う）。draw で中身を差し替える */
+function DayBars(dates) {
   let hover = null;
-  const seg = h("div", { class: "mb-seg", role: "tablist", "aria-label": "グラフの項目" });
-  const sumP = h("p", { class: "mb-chart-sum" });
-  const plot = h("div", { class: "mb-plot", onmouseleave: () => setHover(null) });
-  const axis = h("div", { class: "mb-axis", "aria-hidden": "true" }, days.map((d, i) => h("span", {
-    style: { left: `${((i + 0.5) / days.length) * 100}%` }, class: (days.length - 1 - i) % 7 === 0 || (i === 0 && (days.length - 1) % 7 >= 3) ? null : "is-hidden", text: mdDate(d.date) })));
   let vals = [];
-  let max = 4;
+  let format = String;
   let bars = [];
   let tip = null;
-
+  const plot = h("div", { class: "mb-plot", onmouseleave: () => setHover(null) });
+  const axis = h("div", { class: "mb-axis", "aria-hidden": "true" }, dates.map((d, i) => h("span", {
+    style: { left: `${((i + 0.5) / dates.length) * 100}%` }, class: (dates.length - 1 - i) % 7 === 0 || (i === 0 && (dates.length - 1) % 7 >= 3) ? null : "is-hidden", text: mdDate(d) })));
   function setHover(i) {
     hover = i;
     bars.forEach((b, j) => b.classList.toggle("is-hover", j === i));
     tip?.remove();
     tip = null;
-    const total = vals.reduce((a, b) => a + b, 0);
-    if (i !== null && total > 0) {
-      tip = h("div", { class: "mb-tip", role: "status", style: { left: `clamp(44px, ${((i + 0.5) / days.length) * 100}%, calc(100% - 44px))` } },
-        h("span", { text: `${mdDate(days[i].date)}(${dowDate(days[i].date)})` }), h("b", { text: fmtMetric(vals[i], k) }));
+    if (i !== null && vals.some((v) => v > 0)) {
+      tip = h("div", { class: "mb-tip", role: "status", style: { left: `clamp(44px, ${((i + 0.5) / dates.length) * 100}%, calc(100% - 44px))` } },
+        h("span", { text: `${mdDate(dates[i])}(${dowDate(dates[i])})` }), h("b", { text: format(vals[i]) }));
       plot.append(tip);
     }
   }
+  function draw(next, opt) {
+    vals = next;
+    format = opt.format;
+    const max = niceMax(Math.max(...vals, 0));
+    const empty = vals.every((v) => v <= 0);
+    hover = null;
+    bars = dates.map((d, i) => h("li", { class: "mb-bar-c", onmouseenter: () => setHover(i) },
+      h("button", { type: "button", class: "mb-bar-hit", "aria-label": `${mdDate(d)}(${dowDate(d)}) ${format(vals[i])}`, onfocus: () => setHover(i), onblur: () => setHover(null) },
+        h("span", { class: "mb-bar", style: { height: `${vals[i] > 0 ? Math.max(1.5, (vals[i] / max) * 100) : 0}%`, "--i": String(i) } }))));
+    fill(plot,
+      h("div", { class: "mb-grid", "aria-hidden": "true" }, [max, max / 2, 0].map((t) => h("span", { class: "mb-grid-l", style: { bottom: `${(t / max) * 100}%` } },
+        h("i", { text: empty && t > 0 ? "" : opt.hours && t >= 60 ? `${Math.round((t / 60) * 10) / 10}h` : (Math.round(t * 10) / 10).toLocaleString("ja-JP") })))),
+      h("ol", { class: "mb-bars", "aria-label": opt.label }, bars),
+      empty ? h("p", { class: "mb-chart-empty" }, h("span", { text: opt.emptyText })) : null);
+    tip = null;
+  }
+  return { nodes: [plot, axis], draw };
+}
+
+function ActivityChart(daily) {
+  const days = daily.slice(-30);
+  let k = "messages";
+  const seg = h("div", { class: "mb-seg", role: "tablist", "aria-label": "グラフの項目" });
+  const sumP = h("p", { class: "mb-chart-sum" });
+  const chart = DayBars(days.map((d) => d.date));
   function draw() {
-    vals = days.map((d) => val(d, k));
-    max = niceMax(Math.max(...vals, 0));
+    const vals = days.map((d) => val(d, k));
     const total = vals.reduce((a, b) => a + b, 0);
     const active = vals.filter((v) => v > 0).length;
-    const empty = total === 0;
     fill(seg, ...METRICS.map(([key, label]) => h("button", { type: "button", role: "tab", "aria-selected": key === k ? "true" : "false", class: "mb-seg-b",
-      onclick: () => { k = key; hover = null; draw(); } }, label)));
+      onclick: () => { k = key; draw(); } }, label)));
     fill(sumP, "30日で ", h("b", { text: fmtMetric(total, k) }), h("span", { text: `活動した日 ${active}日` }));
-    const label = METRICS.find((m) => m[0] === k)[1];
-    bars = days.map((d, i) => h("li", { class: "mb-bar-c", onmouseenter: () => setHover(i) },
-      h("button", { type: "button", class: "mb-bar-hit", "aria-label": `${mdDate(d.date)}(${dowDate(d.date)}) ${fmtMetric(vals[i], k)}`, onfocus: () => setHover(i), onblur: () => setHover(null) },
-        h("span", { class: "mb-bar", style: { height: `${vals[i] > 0 ? Math.max(1.5, (vals[i] / max) * 100) : 0}%`, "--i": String(i) } }))));
-    fill(plot, 
-      h("div", { class: "mb-grid", "aria-hidden": "true" }, [max, max / 2, 0].map((t) => h("span", { class: "mb-grid-l", style: { bottom: `${(t / max) * 100}%` } },
-        h("i", { text: empty && t > 0 ? "" : k === "vc" && t >= 60 ? `${Math.round((t / 60) * 10) / 10}h` : (Math.round(t * 10) / 10).toLocaleString("ja-JP") })))),
-      h("ol", { class: "mb-bars", "aria-label": `日別の${label}` }, bars),
-      empty ? h("p", { class: "mb-chart-empty" }, h("span", { text: "この期間の記録はまだありません。日別の記録は、BOT がこれから毎日貯めていきます。" })) : null);
-    tip = null;
+    chart.draw(vals, { format: (v) => fmtMetric(v, k), label: `日別の${METRICS.find((m) => m[0] === k)[1]}`, hours: k === "vc",
+      emptyText: "この期間の記録はまだありません。日別の記録は、BOT がこれから毎日貯めていきます。" });
   }
   draw();
   return h("div", { class: "mb-chart" },
     h("div", { class: "mb-chart-top" }, seg, sumP),
-    plot, axis,
+    chart.nodes,
     h("details", { class: "mb-table" }, h("summary", { text: "表で見る" }),
       h("div", { class: "mb-table-scroll" }, h("table", {},
-        h("thead", {}, h("tr", {}, ["日付", "メッセージ", "ボイス", "XP", "FP"].map((x) => h("th", { scope: "col", text: x })))),
+        h("thead", {}, h("tr", {}, ["日付", "メッセージ", "ボイス", "絵文字", "XP", "FP"].map((x) => h("th", { scope: "col", text: x })))),
         h("tbody", {}, [...days].reverse().map((d) => h("tr", {},
           h("th", { scope: "row", text: `${mdDate(d.date)}(${dowDate(d.date)})` }),
-          h("td", { text: n(d.messages) }), h("td", { text: fmtVc(Math.round((d.vc_seconds || 0) / 60)) }), h("td", { text: n(d.xp) }), h("td", { text: n(d.dp) }))))))));
+          h("td", { text: n(d.messages) }), h("td", { text: fmtVc(Math.round((d.vc_seconds || 0) / 60)) }), h("td", { text: n(d.emojis || 0) }),
+          h("td", { text: n(d.xp) }), h("td", { text: n(d.dp) }))))))));
+}
+
+// ---------- 絵文字の記録 ----------
+const EMOJI_URL = /^https:\/\/cdn\.discordapp\.com\/emojis\/\d{1,25}\.(?:png|gif|webp)(?:\?size=\d{1,4})?$/;
+const emojiLabel = (e) => (e.url ? `:${e.name}:` : e.char || "");
+function EmojiGlyph(e, size = 28) {
+  if (e.url && EMOJI_URL.test(e.url)) return h("img", { class: "mb-emo-img", src: e.url, alt: `:${e.name}:`, width: size, height: size, loading: "lazy", decoding: "async" });
+  return h("span", { class: "mb-emo-ch", style: { "font-size": `${size * 0.9}px` }, role: "img", "aria-label": e.char || "", text: e.char || "" });
+}
+
+function EmojiBoard(summary, daily) {
+  if (!summary.total) return h("p", { class: "cm-empty", text: "まだ絵文字の記録がありません。メッセージやリアクションで絵文字を使うと、ここに貯まります（記録はこの機能ができた日から）。" });
+  const days = daily.slice(-30);
+  const top = (summary.top || []).filter((e) => (e.url && EMOJI_URL.test(e.url)) || e.char);
+  let pick = null;
+  const now = h("div", { class: "mb-emo-now" });
+  const sumP = h("p", { class: "mb-chart-sum" });
+  const chart = DayBars(days.map((d) => d.date));
+  const tiles = top.map((e, i) => {
+    const peak = Math.max(1, ...e.trend);
+    return h("button", { type: "button", class: "mb-emo-t", "aria-pressed": "false", onclick: () => { pick = pick === e.key ? null : e.key; draw(); } },
+      h("span", { class: "mb-emo-rank", text: String(i + 1).padStart(2, "0") }),
+      h("span", { class: "mb-emo-g" }, EmojiGlyph(e)),
+      h("span", { class: "mb-emo-body" },
+        h("span", { class: "mb-emo-name" }, h("span", { class: "mb-emo-nm", text: e.url ? emojiLabel(e) : "" }), h("b", { text: n(e.count) }), h("small", { text: "回" })),
+        h("span", { class: "mb-emo-split" }, h("span", { text: `メッセージ ${n(e.messages)}` }), h("span", { text: `リアクション ${n(e.reactions)}` })),
+        h("span", { class: "mb-emo-spark", "aria-hidden": "true" }, e.trend.slice(-30).map((v) => h("i", { style: { height: `${v > 0 ? Math.max(12, (v / peak) * 100) : 0}%` } })))));
+  });
+  function draw() {
+    const picked = top.find((e) => e.key === pick) || null;
+    const vals = picked ? picked.trend.slice(-days.length) : days.map((d) => d.emojis || 0);
+    const total = vals.reduce((a, b) => a + b, 0);
+    tiles.forEach((t, i) => t.setAttribute("aria-pressed", top[i].key === pick ? "true" : "false"));
+    fill(now,
+      picked ? EmojiGlyph(picked, 30) : null,
+      h("span", {}, picked ? (picked.url ? emojiLabel(picked) : "") : "すべての絵文字", h("small", { text: "の推移" })),
+      picked ? h("button", { type: "button", class: "mb-seg-b", onclick: () => { pick = null; draw(); } }, "すべてに戻す") : null);
+    fill(sumP, "30日で ", h("b", { text: `${n(total)} 回` }), h("span", { text: `使った日 ${vals.filter((v) => v > 0).length}日` }));
+    chart.draw(vals, { format: (v) => `${n(v)} 回`, label: picked ? `${emojiLabel(picked)} の日別の回数` : "絵文字の日別の回数", emptyText: "この期間の記録はまだありません。" });
+  }
+  draw();
+  const sum = [["使った回数", summary.total, "回"], ["メッセージ", summary.messages, "回"], ["リアクション", summary.reactions, "回"], ["使った絵文字", summary.kinds, "種類"]];
+  return h("div", { class: "mb-emo" },
+    h("dl", { class: "mb-sum" }, sum.map(([l, v, u]) => h("div", { class: "mb-sum-t" }, h("dt", { text: l }), h("dd", {}, h("b", { text: n(v) }), h("small", { text: u }))))),
+    h("div", { class: "mb-chart" }, h("div", { class: "mb-chart-top" }, now, sumP), chart.nodes),
+    h("h3", { class: "mb-emo-h" }, "よく使う絵文字", h("small", { text: "選ぶと、その絵文字の推移をグラフに出します" })),
+    h("ol", { class: "mb-emo-list" }, tiles.map((t) => h("li", {}, t))),
+    h("p", { class: "mb-emo-note", text: "1つのメッセージの中で同じ絵文字を何個使っても 1 回と数えます。リアクションは付けた回数です。" }));
 }
 
 function Ledger(hist) {
@@ -1140,6 +1199,7 @@ async function dataPage() {
     hist ? [
       Block("activity", "Activity", "30日間の活動", Summary30(hist),
         hist.daily.length ? ActivityChart(hist.daily) : h("p", { class: "cm-empty", text: "日別の記録はこれから貯まります。" })),
+      hist.emojis ? Block("emoji", "Emoji", "絵文字の記録", EmojiBoard(hist.emojis, hist.daily)) : null,
       h("div", { class: "mb-two" },
         Block("fp", "FP History", "FP の履歴", Ledger(hist)),
         Block("events", "Timeline", "最近の出来事", Events(hist.events))),

@@ -342,6 +342,31 @@
 .mb-table th[scope="row"],.mb-table thead th:first-child{text-align:left}
 .mb-table thead th{position:sticky;top:0;background:var(--card);font-size:12px;color:var(--sub)}
 
+/* 絵文字の記録（EmojiBoard） */
+.mb-emo-now{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;font-size:15px;font-weight:900}
+.mb-emo-now small{margin-left:4px;font-size:12px;font-weight:700;color:var(--sub)}
+.mb-emo-img{display:block;object-fit:contain}
+.mb-emo-ch{display:block;line-height:1;font-family:"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif}
+.mb-emo-h{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;margin:28px 0 12px;font-size:15px}
+.mb-emo-h small{font-size:12px;font-weight:400;color:var(--sub)}
+.mb-emo-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(232px,1fr));gap:8px}
+.mb-emo-t{display:grid;grid-template-columns:auto 40px minmax(0,1fr);align-items:center;gap:12px;width:100%;padding:12px 16px 12px 14px;border:1px solid transparent;background:var(--card);color:inherit;font:inherit;text-align:left;cursor:pointer;clip-path:polygon(0 0,100% 0,100% calc(100% - 10px),calc(100% - 10px) 100%,0 100%);transition:border-color .2s,background-color .2s}
+.mb-emo-t:hover{border-color:var(--rule-strong)}
+.mb-emo-t[aria-pressed="true"]{border-color:var(--red);background:color-mix(in srgb,var(--red) 14%,var(--card))}
+.mb-emo-t:focus-visible{outline:2px solid var(--red);outline-offset:-3px}
+.mb-emo-rank{font-family:var(--f-display);font-size:18px;color:var(--sub);font-variant-numeric:tabular-nums}
+.mb-emo-t[aria-pressed="true"] .mb-emo-rank{color:var(--red)}
+.mb-emo-g{display:grid;place-items:center;width:40px;height:40px}
+.mb-emo-body{display:grid;gap:3px;min-width:0}
+.mb-emo-name{display:flex;align-items:baseline;gap:4px;min-width:0;font-size:12px;font-weight:700;color:var(--sub)}
+.mb-emo-nm{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mb-emo-name b{margin-left:auto;font-family:var(--f-display);font-weight:400;font-size:22px;line-height:1;color:var(--fg);font-variant-numeric:tabular-nums}
+.mb-emo-split{display:flex;flex-wrap:wrap;gap:0 10px;font-size:11px;line-height:1.5;color:var(--sub)}
+.mb-emo-split span{white-space:nowrap}
+.mb-emo-spark{display:flex;align-items:flex-end;gap:1px;height:18px;margin-top:2px;border-bottom:1px solid var(--rule)}
+.mb-emo-spark i{flex:1 1 0;min-width:0;background:var(--red)}
+.mb-emo-note{margin-top:12px;font-size:12px;color:var(--sub)}
+
 .mb-ledger ol{display:grid;gap:4px}
 .mb-led{display:grid;grid-template-columns:62px minmax(0,1fr) auto;align-items:center;gap:12px;min-height:48px;padding:6px 14px 6px 12px;background:var(--card);border-left:3px solid #5BD69A}
 .mb-led.is-minus{border-left-color:var(--rule-strong)}

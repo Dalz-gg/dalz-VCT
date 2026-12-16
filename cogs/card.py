@@ -4,7 +4,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
-from economy import config, features, member_actions, reply
+from economy import activity, config, features, member_actions, reply
 from economy.db import EconomyDB, LevelUp, get_base_xp_for_level, get_level_progress, calculate_level_from_xp
 from economy.emojis import e, pe
 from economy.profile import build_profile_card
@@ -152,12 +152,21 @@ class CardCog(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
         self.vc_minute = 0
+        self.vc_clock = activity.VoiceClock()  # VC にいた時間を、サーバーごと・人ごとに秒で数える
 
     async def cog_load(self):
         self.vc_tracker.start()
 
     async def cog_unload(self):
         self.vc_tracker.cancel()
+        now = time.time()  # 再読み込みのときは、そこまでの時間を記録してから止める
+        for gid in list(self.vc_clock.since):
+            credits = self.vc_clock.stop(gid, now)
+            if credits:
+                try:
+                    await EconomyDB.record_vc_seconds(gid, credits)
+                except Exception as err:
+                    print(f"[VC tracker] {err}")
 
     async def _reply_error(self, interaction: discord.Interaction, message: str = None):
         message = message or f"{e('cross')}エラーが発生しました。"
@@ -193,6 +202,10 @@ class CardCog(commands.Cog):
         if message.author.bot or not message.guild or not await features.is_on(message.guild.id, "economy"):
             return
         level_up = await EconomyDB.record_message(message.guild.id, message.author.id, time.time())
+        try:
+            await EconomyDB.record_emojis(message.guild.id, message.author.id, activity.emojis_in_text(message.content), "messages")
+        except Exception as err:
+            print(f"[emoji] {err}")
         if level_up:
             await self.notify_level_up(message.guild, level_up, message.channel)
         # 実績の判定は AchievementCog が行う（cogs/achievements.py）
@@ -205,38 +218,71 @@ class CardCog(commands.Cog):
         if not await features.is_on(payload.guild_id, "economy"):
             return
         level_up = await EconomyDB.record_reaction(payload.guild_id, payload.user_id, time.time())
+        emoji = activity.reaction_emoji(payload.emoji.id, payload.emoji.name, payload.emoji.animated)
+        if emoji:
+            try:
+                await EconomyDB.record_emojis(payload.guild_id, payload.user_id, [emoji], "reactions")
+            except Exception as err:
+                print(f"[emoji] {err}")
         guild = self.bot.get_guild(payload.guild_id)
         channel = guild.get_channel_or_thread(payload.channel_id)
         if level_up:
             await self.notify_level_up(guild, level_up, channel)
         self.bot.dispatch("economy_activity", payload.member, channel, False)
 
+    # --- VC の時間 ---
+    @staticmethod
+    def vc_counting(guild: discord.Guild) -> dict[int, discord.abc.GuildChannel]:
+        """今 VC で時間を数える人 {user_id: チャンネル}。AFK チャンネルとスピーカーミュート中の人は数えない"""
+        counting = {}
+        for vc in guild.voice_channels + guild.stage_channels:
+            if vc == guild.afk_channel:
+                continue
+            humans = [m for m in vc.members if not m.bot]
+            if len(humans) < config.VC_MIN_HUMANS:
+                continue
+            for m in humans:
+                if not (m.voice and (m.voice.self_deaf or m.voice.deaf)):
+                    counting[m.id] = vc
+        return counting
+
+    async def vc_sync(self, guild: discord.Guild, flush: bool):
+        """入った・出た・ミュートを変えたときと、1分ごとの見回りで呼ぶ。数えた秒数を記録して XP・FP を付ける"""
+        now = time.time()
+        if not await features.is_on(guild.id, "economy"):
+            self.vc_clock.stop(guild.id, now)  # OFF の間は数えない
+            return {}
+        counting = self.vc_counting(guild)
+        credits = self.vc_clock.update(guild.id, counting, now, flush)
+        if credits:
+            level_ups = await EconomyDB.record_vc_seconds(guild.id, credits)
+            for lu in level_ups:
+                await self.notify_level_up(guild, lu, counting.get(int(lu.user_id)))
+        return counting
+
+    @commands.Cog.listener()
+    async def on_voice_state_update(self, member: discord.Member, before, after):
+        if member.bot:
+            return
+        try:
+            await self.vc_sync(member.guild, flush=False)
+        except Exception as err:
+            print(f"[VC tracker] {member.guild.id}: {err}")
+
     @tasks.loop(minutes=1)
     async def vc_tracker(self):
-        """1分ごとにVC参加者へ時間・XP・FPを加算（再起動しても取りこぼさない）"""
+        """1分ごとに、VC にいる人の時間・XP・FP をサーバーごとに記録する（入退室の瞬間はイベントで記録）"""
         self.vc_minute += 1
-        for guild in self.bot.guilds:
-            if not await features.is_on(guild.id, "economy"):
-                continue
-            for vc in guild.voice_channels + guild.stage_channels:
-                if vc == guild.afk_channel:
-                    continue
-                humans = [m for m in vc.members if not m.bot]
-                if len(humans) < config.VC_MIN_HUMANS:
-                    continue
-                active = [m for m in humans if not (m.voice and (m.voice.self_deaf or m.voice.deaf))]
-                if not active:
-                    continue
-                try:
-                    level_ups = await EconomyDB.record_vc_minute(guild.id, [m.id for m in active], self.vc_minute)
-                except Exception as err:
-                    print(f"[VC tracker] {err}")
-                    continue
-                for lu in level_ups:
-                    await self.notify_level_up(guild, lu, vc)
+        for guild in list(self.bot.guilds):
+            try:  # 1つのサーバーで失敗しても、ほかのサーバーと次の見回りは止めない
+                counting = await self.vc_sync(guild, flush=True)
                 if self.vc_minute % 5 == 0:  # VC時間の実績は5分ごとに判定
-                    for m in active:
-                        self.bot.dispatch("economy_activity", m, vc, False)
+                    for uid, vc in counting.items():
+                        m = guild.get_member(uid)
+                        if m:
+                            self.bot.dispatch("economy_activity", m, vc, False)
+            except Exception as err:
+                print(f"[VC tracker] {guild.id}: {err}")
 
     @vc_tracker.before_loop
     async def before_vc_tracker(self):
