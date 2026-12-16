@@ -25,7 +25,7 @@ Region = Literal["All", "Japan", "Pacific", "Americas", "EMEA", "China", "Intern
 NOTIFY_LABELS = {"news": "ニュース", "start": "試合開始", "result": "試合結果"}
 
 RESULT_WINDOW = 12 * 3600  # 見ていなかった試合の結果は、開始から12時間以内のものだけお知らせする
-NEWS_WINDOW = 2 * 86400    # ニュースは公開から2日以内のものだけ
+NEWS_WINDOW = 7 * 86400    # ニュースは公開から7日以内のものだけ（発表から少したってサイトに入った記事も流す）
 
 
 class VCTPanelView(discord.ui.View):
