@@ -333,12 +333,10 @@ const loading = () => h("div", { class: "dz-boot", style: { "min-height": "40vh"
 // ==========================================
 function Header() {
   const g = guild();
-  const brand = S.me.brand || "VCT FAN JP";
-  const m = /^VCT FAN(.*)$/.exec(brand);
   return h("header", { class: "site-head site-head--solid" }, h("div", { class: "wrap head-bar" },
     h("a", { class: "slot-logo dz-logo", href: href("home"), "aria-label": "マイページのトップへ" },
       h("span", { class: "logo-mark", "aria-hidden": "true" }),
-      h("span", { class: "logo-text" }, m ? ["VCT ", h("b", { text: "FAN" }), m[1]] : brand, h("small", { text: "MY PAGE" }))),
+      h("span", { class: "logo-text" }, "DASH", h("b", { text: "BOARD" }), h("small", { text: "MY PAGE" }))),
     h("p", { class: "head-loc", "aria-label": "現在地" },
       h("span", { class: "head-loc-sec", text: g?.name || "" }),
       h("span", { class: "head-loc-sep", "aria-hidden": "true", text: "›" }),
