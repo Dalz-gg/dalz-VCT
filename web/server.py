@@ -7,6 +7,7 @@ import asyncio
 import csv
 import datetime
 import hashlib
+from html import escape as html_escape
 import io
 import json
 import os
@@ -310,14 +311,19 @@ class Dashboard:
     # ==========================================
     # ページ・ログイン
     # ==========================================
+    def _page(self, *path) -> web.Response:
+        """HTML を返す。リンクのプレビュー（og:image など）は絶対URLが要るので、__BASE__ をこのダッシュボードのURLにする"""
+        with open(os.path.join(STATIC_DIR, *path), encoding="utf-8") as f:
+            html = f.read().replace("__BASE__", html_escape(self.base_url, quote=True))
+        return web.Response(text=html, content_type="text/html", headers={"Cache-Control": "no-cache"})
+
     async def index(self, request):
-        return web.FileResponse(os.path.join(STATIC_DIR, "index.html"), headers={"Cache-Control": "no-cache"})
+        return self._page("index.html")
 
     async def my_page(self, request):
-        """マイページ（サーバー管理の権限が無い人の画面。サイトのマイページと同じ見た目。web/static/me/）"""
-        if not self.session_user(request):
-            raise web.HTTPFound("/")
-        return web.FileResponse(os.path.join(STATIC_DIR, "me", "index.html"), headers={"Cache-Control": "no-cache"})
+        """マイページ（サーバー管理の権限が無い人の画面。サイトのマイページと同じ見た目。web/static/me/）。
+        ログインしていなくても HTML は返す（リンクのプレビュー用。データは /api/my/... がログインを確かめ、未ログインならログイン画面へ戻す）"""
+        return self._page("me", "index.html")
 
     def _cookie(self, response, name, value, max_age):
         response.set_cookie(name, value, max_age=max_age, httponly=True, secure=self.secure, samesite="Lax", path="/")

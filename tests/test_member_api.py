@@ -155,7 +155,14 @@ def test_my_page_route(tmp_path):
     async def body(client, bot):
         client.session.cookie_jar.clear()
         res = await client.get("/me", allow_redirects=False)
-        assert res.status == 302 and res.headers["Location"] == "/"  # ログインしていなければログイン画面へ
+        # ログインしていなくても HTML は返す（Discord などのリンクのプレビュー用）。データの API は 401
+        assert res.status == 200
+        html = await res.text()
+        assert 'property="og:image"' in html and "__BASE__" not in html and "/static/og/mypage.png" in html
+        assert (await client.get("/api/my/guilds")).status == 401
+        assert (await client.get("/static/og/mypage.png")).status == 200
+        res = await client.get("/")
+        assert "/static/og/mypage.png" in await res.text()  # ダッシュボードのリンクもマイページとして見せる
         client.session.cookie_jar.update_cookies({SESSION_COOKIE: f"sid{UID}"})
         res = await client.get("/me", allow_redirects=False)
         assert res.status == 200 and "/static/me/me.js" in await res.text()
