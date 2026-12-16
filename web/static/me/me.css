@@ -4,21 +4,23 @@
 /* site.css の Google Fonts 名をそのまま使う */
 :root{--f-display:'Anton','Bebas Neue',Impact,'Arial Narrow',sans-serif;--f-jp:'Noto Sans JP',system-ui,-apple-system,'Hiragino Sans','Yu Gothic',sans-serif}
 
+/* ---------- 色: ダッシュボードのマイページは青・水色が基調（サイトは赤のまま）----------
+   サイトのCSSはアクセントを --red で書いているので、ここで青に置き換える（変数名はサイトに合わせたまま）。
+   色をじかに書いているところだけ、下で上書きする。トランプのハート・ダイヤは赤のまま。 */
+:root{--red:#2B8CFF;--red-2:#1F74D6;--dz-blue-deep:#1A56A8;--dz-blue-glow:rgba(43,140,255,.45)}
+.mb-card-sweep{box-shadow:0 0 24px 4px var(--dz-blue-glow)}
+.bj-shoe i{background:repeating-linear-gradient(45deg,var(--red) 0 3px,var(--dz-blue-deep) 3px 6px)}
+.bj-back{background:repeating-linear-gradient(45deg,var(--red) 0 4px,var(--dz-blue-deep) 4px 8px)}
+.bj-front.is-red{color:#FF4655}
+
 .dz-boot{min-height:100vh;display:grid;place-items:center;color:var(--gray);font-size:14px;letter-spacing:.3em}
 .dz-boot .en{animation:dzBlink 1.2s ease-in-out infinite}
 @keyframes dzBlink{50%{opacity:.35}}
 
-/* ヘッダー: ロゴ | サーバー名 › ページ | サーバー切り替え | アカウント */
+/* ヘッダー: ロゴ | サーバー名 › ページ | アカウント */
 .dz-logo{gap:10px;text-decoration:none;color:var(--cream)}
 .dz-logo .logo-text small{font-size:.58em;letter-spacing:.14em;color:var(--gray);margin-left:6px}
 .dz-right{display:flex;align-items:center;gap:10px;margin-left:auto;min-width:0}
-.dz-guild{position:relative;display:flex;align-items:center;gap:8px;min-width:0;height:40px;padding:0 30px 0 8px;border:1px solid rgba(236,232,225,.28);clip-path:polygon(0 0,100% 0,100% calc(100% - 8px),calc(100% - 8px) 100%,0 100%);transition:border-color .2s var(--ease)}
-.dz-guild:hover,.dz-guild:focus-within{border-color:var(--red)}
-.dz-guild img,.dz-guild-ph{width:24px;height:24px;flex:none;object-fit:cover;background:var(--surface-2)}
-.dz-guild select{appearance:none;-webkit-appearance:none;min-width:0;max-width:220px;height:38px;border:0;background:transparent;color:var(--cream);font:700 13px/1 var(--f-jp);letter-spacing:.04em;cursor:pointer;text-overflow:ellipsis}
-.dz-guild select:focus{outline:none}
-.dz-guild select option{background:var(--navy);color:var(--cream)}
-.dz-guild::after{content:"";position:absolute;right:11px;top:50%;width:7px;height:7px;margin-top:-5px;border-right:2px solid var(--red);border-bottom:2px solid var(--red);transform:rotate(45deg);pointer-events:none}
 .dz-acct{display:flex;align-items:center;gap:10px;flex:none}
 .dz-acct .avatar{box-shadow:0 0 0 2px var(--navy),0 0 0 3px rgba(236,232,225,.4)}
 .dz-out{display:inline-flex;align-items:center;min-height:36px;padding:0 12px;border:1px solid rgba(236,232,225,.28);color:var(--cream);font-size:12px;font-weight:700;letter-spacing:.06em;text-decoration:none;transition:border-color .2s var(--ease),color .2s var(--ease)}
@@ -26,14 +28,13 @@
 @media (max-width:767px){
   .dz-logo .logo-text small,.dz-out-t{display:none}
   .head-loc{display:none}
-  .dz-guild select{max-width:44vw}
   .dz-out{padding:0 8px}
 }
 @media (max-width:420px){.dz-logo .logo-text{font-size:20px}.dz-acct .avatar{display:none}}
 
 /* 設定の欄: サーバーの一覧 */
 .dz-guilds .me-like{grid-template-columns:auto 1fr auto auto}
-.dz-guilds img,.dz-guilds .dz-guild-ph{width:32px;height:32px;object-fit:cover;clip-path:polygon(0 0,100% 0,100% calc(100% - 6px),calc(100% - 6px) 100%,0 100%)}
+.dz-guilds img,.dz-guilds .dz-ph{width:32px;height:32px;object-fit:cover;clip-path:polygon(0 0,100% 0,100% calc(100% - 6px),calc(100% - 6px) 100%,0 100%)}
 .dz-guilds .is-cur .me-like-t::after{content:"表示中";margin-left:10px;padding:2px 8px;font-size:11px;letter-spacing:.06em;background:var(--red);color:#fff;vertical-align:2px}
 .dz-tag{font-size:11px;font-weight:700;letter-spacing:.08em;color:var(--sub);border:1px solid var(--rule-strong);padding:2px 8px}
 .dz-note{margin-top:28px;font-size:12px;color:var(--sub);line-height:1.8}

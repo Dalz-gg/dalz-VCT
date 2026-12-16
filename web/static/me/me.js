@@ -318,9 +318,9 @@ function Notice(kind, en, title, body, sub) {
 }
 
 function errorNotice(err) {
-  if (err?.code === "feature_off") return Notice("off", "Off", err.message, "ほかのサーバーのマイページは、右上のサーバーの切り替えから開けます。");
+  if (err?.code === "feature_off") return Notice("off", "Off", err.message, "ほかのサーバーのマイページは、ページ下の「サーバー」の一覧から開けます。");
   if (err?.code === "not_member") return Notice("not_member", "Join", "このサーバーのメンバーではありません", "サーバーに参加してから、開き直してください。");
-  if (err?.status === 404 && err?.code === "not_found") return Notice("error", "Offline", "BOT がこのサーバーにいません", "右上のサーバーの切り替えから、ほかのサーバーを選んでください。");
+  if (err?.status === 404 && err?.code === "not_found") return Notice("error", "Offline", "BOT がこのサーバーにいません", "ページ下の「サーバー」の一覧から、ほかのサーバーを選んでください。");
   if (err?.status === 503) return Notice("error", "Offline", "BOT が準備中です", "しばらくしてから開き直してください。");
   return Notice("error", "Offline", "BOT から読み込めませんでした", err?.message && err.status ? err.message : "しばらくしてから開き直してください。");
 }
@@ -329,14 +329,12 @@ const darkSection = (...body) => h("section", { class: "sec sec--dark mb-sec" },
 const loading = () => h("div", { class: "dz-boot", style: { "min-height": "40vh" }, role: "status" }, h("span", { class: "en", text: "Loading" }));
 
 // ==========================================
-// ヘッダー（サイトと同じ形。サーバーの切り替えとログアウト）
+// ヘッダー（サイトと同じ形。アカウントとログアウト。サーバーの切り替えはページ下の「サーバー」の一覧から）
 // ==========================================
 function Header() {
   const g = guild();
   const brand = S.me.brand || "VCT FAN JP";
   const m = /^VCT FAN(.*)$/.exec(brand);
-  const select = h("select", { "aria-label": "サーバーを切り替える", onchange: (e) => go(`#/${e.target.value}/${S.page}`) },
-    S.me.guilds.map((x) => h("option", { value: x.id, selected: x.id === S.gid, text: x.name })));
   return h("header", { class: "site-head site-head--solid" }, h("div", { class: "wrap head-bar" },
     h("a", { class: "slot-logo dz-logo", href: href("home"), "aria-label": "マイページのトップへ" },
       h("span", { class: "logo-mark", "aria-hidden": "true" }),
@@ -346,7 +344,6 @@ function Header() {
       h("span", { class: "head-loc-sep", "aria-hidden": "true", text: "›" }),
       h("span", { class: "head-loc-page", text: PAGES[S.page][1] })),
     h("div", { class: "dz-right" },
-      h("label", { class: "dz-guild" }, g?.icon ? h("img", { src: g.icon, alt: "" }) : h("span", { class: "dz-guild-ph" }), select),
       h("div", { class: "dz-acct" },
         Avatar(S.me.user.avatar, S.me.user.name, 32),
         g?.manage ? h("a", { class: "dz-out", href: `/#/${S.gid}/home`, text: "管理画面" }) : null,
@@ -540,7 +537,7 @@ function Settings() {
     h("h2", { class: "me-h", text: "サーバー" }),
     h("ul", { class: "me-likes dz-guilds" }, S.me.guilds.map((x) => h("li", { class: x.id === S.gid ? "is-cur" : null },
       h("a", { class: "me-like", href: `#/${x.id}/${x.id === S.gid ? "home" : S.page}` },
-        x.icon ? h("img", { src: x.icon, alt: "" }) : h("span", { class: "dz-guild-ph" }),
+        x.icon ? h("img", { src: x.icon, alt: "" }) : h("span", { class: "dz-ph" }),
         h("span", { class: "me-like-t", text: x.name }),
         x.manage ? h("span", { class: "dz-tag", text: "管理できます" }) : h("span"),
         h("span", { class: "arrow", "aria-hidden": "true", text: "→" }))))),
@@ -553,7 +550,7 @@ function Settings() {
 async function homePage() {
   if (!on("economy")) {
     return [MeHead(null), darkSection(Notice("off", "Off", "このサーバーではレベル・FP を使っていません",
-      "マイページのレベル・FP・ショップなどは、このサーバーではお休み中です。ほかのサーバーのマイページは、右上のサーバーの切り替えから開けます。")), Settings()];
+      "マイページのレベル・FP・ショップなどは、このサーバーではお休み中です。ほかのサーバーのマイページは、ページ下の「サーバー」の一覧から開けます。")), Settings()];
   }
   let d;
   try {
@@ -1646,7 +1643,7 @@ async function route() {
     let content;
     const feature = PAGE_FEATURE[page];
     if (!on("economy") || !on(feature)) {
-      content = Notice("off", "Off", "このサーバーでは使えません", "この機能は、このサーバーではお休み中です。ほかのサーバーのマイページは、右上のサーバーの切り替えから開けます。");
+      content = Notice("off", "Off", "このサーバーでは使えません", "この機能は、このサーバーではお休み中です。ほかのサーバーのマイページは、ページ下の「サーバー」の一覧から開けます。");
     } else {
       try {
         content = await build();
