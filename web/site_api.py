@@ -22,7 +22,7 @@ import traceback
 from aiohttp import web
 
 from economy import achievements as ach_mod
-from economy import config, member_actions
+from economy import activity, config, member_actions
 from economy.blackjack import MAX_BET, MIN_BET, Blackjack, BlackjackError
 from economy import predictions as P
 from economy.achievements import ACHIEVEMENT_MAP, ACHIEVEMENTS, CATEGORIES
@@ -35,10 +35,42 @@ SITE_PREFIX = "/api/site/v1"
 SECRET_MIN_LENGTH = 16
 SNOWFLAKE = re.compile(r"^[0-9]{5,25}$")
 HISTORY_DAYS = (1, 365)  # history の days に指定できる範囲
+EMOJI_TOP = 12  # マイデータに出す「よく使う絵文字」の数
 LEDGER_LIMIT = 100
 EVENT_LIMIT = 100
 THUMB_KINDS = ("background", "font")
 
+
+
+def emoji_summary(dates: list[str], rows: list[dict]) -> dict:
+    """絵文字の記録をマイデータ用にまとめる: 合計・メッセージ/リアクションの内訳・よく使う絵文字（日ごとの推移つき）"""
+    index = {d: i for i, d in enumerate(dates)}
+    by_date: dict[str, int] = {}
+    per: dict[str, dict] = {}
+    for r in rows:
+        if r["date"] not in index:
+            continue
+        n = r["messages"] + r["reactions"]
+        by_date[r["date"]] = by_date.get(r["date"], 0) + n
+        e = per.get(r["emoji"])
+        if not e:
+            e = per[r["emoji"]] = {**activity.emoji_json(r["emoji"], r["name"], bool(r["animated"])),
+                                   "count": 0, "messages": 0, "reactions": 0, "trend": [0] * len(dates)}
+        elif r["name"]:
+            e["name"] = r["name"]  # 日付の古い順なので、最後に使ったときの名前になる
+        e["count"] += n
+        e["messages"] += r["messages"]
+        e["reactions"] += r["reactions"]
+        e["trend"][index[r["date"]]] += n
+    top = sorted(per.values(), key=lambda e: (-e["count"], -e["messages"], e["key"]))
+    return {
+        "total": sum(e["count"] for e in per.values()),
+        "messages": sum(e["messages"] for e in per.values()),
+        "reactions": sum(e["reactions"] for e in per.values()),
+        "kinds": len(per),
+        "top": top[:EMOJI_TOP],
+        "by_date": by_date,
+    }
 
 class SiteError(Exception):
     """サイトに返すエラー（status, コード, 日本語の説明）"""
@@ -421,6 +453,9 @@ class SiteAPI:
         dates = [jst_date(today - datetime.timedelta(days=n)) for n in range(days - 1, -1, -1)]
         rows = {r["date"]: r for r in await EconomyDB.get_daily_activity(gid, uid, dates[0])}
         daily = [{"date": d, **{k: (rows[d][k] if d in rows else 0) for k in ("messages", "vc_seconds", "xp", "dp")}} for d in dates]
+        emojis = emoji_summary(dates, await EconomyDB.get_emoji_activity(gid, uid, dates[0]))
+        for d in daily:
+            d["emojis"] = emojis["by_date"].get(d["date"], 0)
 
         # 出来事: 実績の解除・アイテムの入手・レベルアップ（レベルアップ報酬の記録から）
         events = [{"at": iso_z(at), "type": "achievement", "label": f"実績「{ACHIEVEMENT_MAP[a].name}」を解除"}
@@ -435,6 +470,7 @@ class SiteAPI:
             "ledger": [{"at": iso_z(r["created_at"]), "amount": r["amount"], "reason": r["reason"].partition(":")[0],
                         "label": member_actions.ledger_label(r["reason"], all_items)} for r in ledger[:LEDGER_LIMIT]],
             "daily": daily,
+            "emojis": {k: v for k, v in emojis.items() if k != "by_date"},
             "events": events[:EVENT_LIMIT],
         })
 

@@ -291,7 +291,9 @@ def test_history(tmp_path):
     async def body(client, bot):
         title, _, _ = await add_items()
         await EconomyDB.record_message(GID, UID, 1000.0)
-        await EconomyDB.record_vc_minute(GID, [UID], 5)
+        await EconomyDB.record_vc_seconds(GID, {UID: 300})  # 5分 = XP 5、FP 1回
+        await EconomyDB.record_emojis(GID, UID, [("😂", "", False), ("c:111111111111111111", "pog", False)], "messages")
+        await EconomyDB.record_emojis(GID, UID, [("😂", "", False)], "reactions")
         await post(client, "/shop/buy", {"item_id": title})
         await EconomyDB.unlock_achievement(GID, UID, "chat_1")
 
@@ -299,8 +301,8 @@ def test_history(tmp_path):
         assert status == 200
         assert len(data["daily"]) == 7 and data["daily"][-1]["date"] == edb.jst_date()
         today = data["daily"][-1]
-        assert today["messages"] == 1 and today["vc_seconds"] == 60
-        assert today["xp"] == config.XP_PER_MESSAGE + config.XP_PER_VC_MINUTE
+        assert today["messages"] == 1 and today["vc_seconds"] == 300
+        assert today["xp"] == config.XP_PER_MESSAGE + 5 * config.XP_PER_VC_MINUTE
         # チャット + VC のFP（初期FP・購入の支出は数えない）
         assert today["dp"] == config.DP_PER_MESSAGE + config.DP_PER_VC_MINUTES[0]
         reasons = [r["reason"] for r in data["ledger"]]
@@ -308,6 +310,12 @@ def test_history(tmp_path):
         assert data["ledger"][0]["label"] == "購入「テスト称号」"
         types_ = {e["type"] for e in data["events"]}
         assert {"achievement", "item"} <= types_
+        # 絵文字の記録
+        assert today["emojis"] == 3
+        em = data["emojis"]
+        assert em["total"] == 3 and em["messages"] == 2 and em["reactions"] == 1 and em["kinds"] == 2
+        assert em["top"][0]["char"] == "😂" and em["top"][0]["count"] == 2 and em["top"][0]["trend"][-1] == 2
+        assert em["top"][1]["kind"] == "custom" and em["top"][1]["name"] == "pog" and em["top"][1]["url"].startswith("https://cdn.discordapp.com/emojis/111111111111111111.png")
 
     run(tmp_path, body)
 

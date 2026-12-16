@@ -18,7 +18,7 @@ async def seed(gid, uid):
     for i in range(5):
         await EconomyDB.record_message(gid, uid, 1000.0 + i * 60)
     await EconomyDB.record_reaction(gid, uid, 1000.0)
-    await EconomyDB.record_vc_minute(gid, [uid], 1)
+    await EconomyDB.record_vc_seconds(gid, {uid: 60})
     await EconomyDB.claim_daily(gid, uid, datetime.datetime(2026, 11, 1, tzinfo=datetime.timezone.utc))
     await EconomyDB.set_bio(gid, uid, "hello")
     await EconomyDB.unlock_achievement(gid, uid, "chat_1")
