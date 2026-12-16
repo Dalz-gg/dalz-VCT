@@ -406,7 +406,12 @@ function XpBar(m) {
 }
 
 // デイリー報酬（Discord の /daily と同じ）。受け取ると報酬が出てきて、ページの FP が数え上がる
-const COOLDOWN_MS = 20 * 3600_000;
+// デイリーは毎朝5時（日本時間）に新しい日（economy/config.py の DAILY_RESET_HOUR）
+const DAILY_RESET_HOUR = 5;
+const nextDailyReset = (now = Date.now()) => {
+  const shift = (9 - DAILY_RESET_HOUR) * 3600_000;
+  return new Date((Math.floor((now + shift) / 86400_000) + 1) * 86400_000 - shift).toISOString();
+};
 function DailyPanel(m) {
   const st = { claimed: m.daily_claimed_today, streak: m.daily_streak, nextAt: m.daily_next_at };
   let reward = null;
@@ -425,7 +430,7 @@ function DailyPanel(m) {
         reward.level_up ? h("span", { class: "mb-daily-lv", text: `レベル ${reward.level_up.level} に上がりました` }) : null) : null,
       st.claimed
         ? h("p", { class: "mb-daily-done" }, reward ? "受け取りました。" : "受け取り済みです。",
-          st.nextAt ? `次は ${dayLabel(st.nextAt)} ${hm(st.nextAt)}${reward ? " ごろ" : ""}から` : "前回から20時間たつと、また受け取れます。")
+          st.nextAt ? `次は ${dayLabel(st.nextAt)} ${hm(st.nextAt)}から` : "毎朝5時に、また受け取れます。")
         : h("button", { type: "button", class: "btn btn--solid mb-daily-btn", disabled: pending, "aria-busy": pending ? "true" : "false", onclick: claim },
           pending ? "受け取り中…" : "今日の報酬を受け取る"),
       err ? h("p", { class: "cmt-err", role: "alert", text: err }) : null);
@@ -438,7 +443,7 @@ function DailyPanel(m) {
     try {
       const r = await post("/me/daily");
       reward = r;
-      Object.assign(st, { claimed: true, streak: r.streak, nextAt: new Date(Date.now() + COOLDOWN_MS).toISOString() });
+      Object.assign(st, { claimed: true, streak: r.streak, nextAt: nextDailyReset() });
       wallet.add(r.dp);
     } catch (e) {
       err = e.message;

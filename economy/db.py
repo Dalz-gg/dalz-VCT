@@ -325,6 +325,20 @@ def _now() -> datetime.datetime:
     return datetime.datetime.now(datetime.timezone.utc)
 
 
+def daily_day(at: datetime.datetime) -> datetime.date:
+    """デイリーの「日」。日本時間の朝5時（config.DAILY_RESET_HOUR）で切り替わる"""
+    return (at.astimezone(JST) - datetime.timedelta(hours=config.DAILY_RESET_HOUR)).date()
+
+
+def next_daily_reset(now: datetime.datetime) -> datetime.datetime:
+    """次にデイリーが受け取れるようになる時刻（次の日本時間の朝5時。UTC で返す）"""
+    local = now.astimezone(JST)
+    reset = local.replace(hour=config.DAILY_RESET_HOUR, minute=0, second=0, microsecond=0)
+    if local >= reset:
+        reset += datetime.timedelta(days=1)
+    return reset.astimezone(datetime.timezone.utc)
+
+
 def jst_date(now: datetime.datetime = None) -> str:
     """日別の活動を数える日付（日本時間の YYYY-MM-DD）"""
     return (now or _now()).astimezone(JST).date().isoformat()
@@ -651,13 +665,12 @@ class EconomyDB:
             member = await EconomyDB._fetch_member(db, gid, uid)
             streak = 1
             if member["last_daily_at"]:
-                last = datetime.datetime.fromisoformat(member["last_daily_at"])
-                elapsed = (now - last).total_seconds()
-                cooldown = config.DAILY_COOLDOWN_HOURS * 3600
-                if elapsed < cooldown:
+                # 毎朝5時（日本時間）に新しい日。同じ日のうちは1回だけ、前の日に受け取っていれば連続
+                gap = (daily_day(now) - daily_day(datetime.datetime.fromisoformat(member["last_daily_at"]))).days
+                if gap <= 0:
                     await db.rollback()
-                    return DailyResult(False, wait_seconds=int(cooldown - elapsed))
-                if elapsed < config.DAILY_STREAK_RESET_HOURS * 3600:
+                    return DailyResult(False, wait_seconds=max(1, int((next_daily_reset(now) - now).total_seconds())))
+                if gap == 1:
                     streak = member["daily_streak"] + 1
 
             xp = random.randint(*config.DAILY_XP_RANGE)

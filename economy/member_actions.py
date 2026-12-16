@@ -8,7 +8,7 @@ import datetime
 
 from economy import config
 from economy.achievements import ACHIEVEMENT_MAP
-from economy.db import DailyResult, EconomyDB, PurchaseResult
+from economy.db import DailyResult, EconomyDB, PurchaseResult, daily_day, next_daily_reset
 
 BIO_MAX = 60
 
@@ -43,16 +43,15 @@ def normalize_bio(text) -> str | None:
 
 
 def daily_state(stats: dict, now: datetime.datetime = None) -> dict:
-    """デイリーの状態: 今受け取れるか・次に受け取れる時刻・今も続いている連続日数"""
+    """デイリーの状態: 今受け取れるか・次に受け取れる時刻・今も続いている連続日数（毎朝5時・日本時間で新しい日）"""
     now = now or datetime.datetime.now(datetime.timezone.utc)
     if not stats.get("last_daily_at"):
         return {"claimable": True, "next_at": None, "streak": 0}
-    last = datetime.datetime.fromisoformat(stats["last_daily_at"])
-    elapsed = (now - last).total_seconds()
-    claimable = elapsed >= config.DAILY_COOLDOWN_HOURS * 3600
-    # 48時間を過ぎていたら、次に受け取ると1日目に戻るので、連続記録はもう途切れている
-    streak = stats["daily_streak"] if elapsed < config.DAILY_STREAK_RESET_HOURS * 3600 else 0
-    next_at = None if claimable else last + datetime.timedelta(hours=config.DAILY_COOLDOWN_HOURS)
+    gap = (daily_day(now) - daily_day(datetime.datetime.fromisoformat(stats["last_daily_at"]))).days
+    claimable = gap >= 1
+    # 前の日より前に受け取ったきりなら、次に受け取ると1日目に戻るので、連続記録はもう途切れている
+    streak = stats["daily_streak"] if gap <= 1 else 0
+    next_at = None if claimable else next_daily_reset(now)
     return {"claimable": claimable, "next_at": next_at, "streak": streak}
 
 

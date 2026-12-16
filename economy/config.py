@@ -53,8 +53,7 @@ DAILY_XP_RANGE = (20, 50)
 DAILY_DP = 100
 DAILY_STREAK_BONUS = 20      # 連続日数1日ごとの上乗せ
 DAILY_STREAK_BONUS_CAP = 10  # 上乗せは最大10日分（+200DP）
-DAILY_COOLDOWN_HOURS = 20    # 前回から20時間で受け取り可能
-DAILY_STREAK_RESET_HOURS = 48
+DAILY_RESET_HOUR = 5         # 毎朝この時刻（日本時間）に新しい日になり、また受け取れる。連続は前の日に受け取っていれば続く
 
 # ブラックジャック（economy/blackjack.py）: 1回のベットの下限・上限（FP）
 BLACKJACK_MIN_BET = 10

@@ -5,7 +5,7 @@ import datetime
 
 sys.path.append(os.path.dirname(os.path.dirname(__file__)))
 
-from economy import config
+from economy import config, member_actions
 import economy.db as edb
 from economy.db import EconomyDB, calculate_level_from_xp, get_xp_for_next_level, level_up_dp_reward
 
@@ -79,6 +79,31 @@ def test_daily_streak(tmp_path):
         assert r3.claimed and r3.streak == 2 and r3.dp == config.DAILY_DP + config.DAILY_STREAK_BONUS
         r4 = await EconomyDB.claim_daily("g", "u", t0 + datetime.timedelta(hours=25 + 49))
         assert r4.claimed and r4.streak == 1
+
+    asyncio.run(run())
+
+
+def test_daily_resets_at_5am_jst(tmp_path):
+    use_temp_db(tmp_path)
+    utc = datetime.timezone.utc
+    # 日本時間 11/2 4:30 に受け取る（デイリーの日は 11/1）
+    t0 = datetime.datetime(2026, 11, 1, 19, 30, tzinfo=utc)
+
+    async def run():
+        assert (await EconomyDB.claim_daily("g", "u", t0)).claimed
+        # 同じ日の 4:59 はまだ
+        r = await EconomyDB.claim_daily("g", "u", datetime.datetime(2026, 11, 1, 19, 59, tzinfo=utc))
+        assert not r.claimed and r.wait_seconds == 60
+        st = member_actions.daily_state(await EconomyDB.get_member("g", "u"), datetime.datetime(2026, 11, 1, 19, 59, tzinfo=utc))
+        assert not st["claimable"] and st["next_at"] == datetime.datetime(2026, 11, 1, 20, 0, tzinfo=utc) and st["streak"] == 1
+        # 5:00（日本時間）になったら受け取れて、連続 2 日目
+        r = await EconomyDB.claim_daily("g", "u", datetime.datetime(2026, 11, 1, 20, 0, tzinfo=utc))
+        assert r.claimed and r.streak == 2
+        # 次の日（11/3 の 5 時から 11/4 の 5 時まで）に受け取らず、11/4 の 6 時に受け取ると 1 日目に戻る
+        st = member_actions.daily_state(await EconomyDB.get_member("g", "u"), datetime.datetime(2026, 11, 3, 21, 0, tzinfo=utc))
+        assert st["claimable"] and st["streak"] == 0
+        r = await EconomyDB.claim_daily("g", "u", datetime.datetime(2026, 11, 3, 21, 0, tzinfo=utc))
+        assert r.claimed and r.streak == 1
 
     asyncio.run(run())
 
