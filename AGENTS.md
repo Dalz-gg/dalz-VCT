@@ -1,0 +1,195 @@
+# VCT FAN JP（Discord BOT）— AI 向けの説明書
+
+ChatGPT（Codex）・Gemini（Jules / Gemini CLI）・Claude など、どの AI でもこのファイルを最初に読んでください。
+運営者は 1 人で、プログラマーではありません。AI が設計・コード・手順の説明まで受け持ちます。
+
+> 人間向けの使い方は [docs/AI_OPERATOR_GUIDE.md](docs/AI_OPERATOR_GUIDE.md)、AI に最初に貼る文章は [docs/AI_HANDOVER_PROMPT.md](docs/AI_HANDOVER_PROMPT.md)。
+
+---
+
+## 0. 最初に守ること（いちばん大事）
+
+1. **このリポジトリは公開（public）**。トークン・API キー・パスワード・サーバーのフォルダの場所・メールアドレスを、コード・コミット・PR・Issue に書かない。
+2. **秘密の値をチャットに貼らせない**。キーは運営者が Portainer の環境変数（`.env`）に直接入れる。AI は「名前」だけ伝える。
+3. **返事は日本語で短く**。手順は「どの画面で・何を押すか」まで書く。専門用語には一言説明を付ける。
+4. **FP（FAN Point）はお金で買えない・お金に換えられない・現実の景品と交換できない**。この前提を崩す機能は作らない。
+5. コミットや PR に AI のモデル名を書かない。
+6. 分からないこと・決めるべきことは、推測で進めずに運営者に聞く（選択肢とおすすめを添える）。
+
+---
+
+## 1. 全体像
+
+```
+Discord サーバー ─┬─ BOT「VCT FAN JP」（このリポジトリ。Python）
+                 │     ├─ data/economy.db など（SQLite。レベル・FP・実績・設定）
+                 │     └─ Web ダッシュボード（同じプロセス。aiohttp・ポート 8080）
+                 │           ├─ 管理画面（サーバー管理の権限がある人）
+                 │           ├─ マイページ /me（それ以外のメンバー）
+                 │           └─ サイト用 API /api/site/v1（ファンサイトから呼ばれる）
+                 │
+ファンサイト「VCT FAN」https://vct-sigma.vercel.app/（別リポジトリ Dalz-gg/VCT。Next.js + Supabase）
+                 ├─ 試合・ニュースのデータを BOT に渡す（BOT は /news/feed.xml などを読む）
+                 └─ マイページで BOT の API を呼ぶ（レベル・FP・ショップ・ブラックジャックなど）
+```
+
+- 言語・ライブラリ: Python 3.11 / discord.py 2.7 / aiohttp / aiosqlite / Pillow / matplotlib
+- 起動: `main.py` が `cogs/` の中のファイルを全部読み込む
+- 外への公開: Tailscale Funnel（URL は環境変数 `DASHBOARD_URL`）
+
+### 動いている場所と更新のしかた
+
+- 運営者の知人のサーバーの **Portainer**（Docker の管理画面）で、スタックとして動いている。
+- **BOT の更新 = Portainer → Containers → `dalz-bot` → Restart**。起動のたびに GitHub の `main` の最新版を取ってきて、コードを入れ替える（`portainer/boot.sh` と `portainer/update.py`）。`data/` と `.env` は上書きしない。
+- つまり **`main` にマージした内容は、Restart した瞬間に本番になる**。壊れたコードを `main` に入れない。
+- `.env`（環境変数）を変えたときは、スタックの Editor で「Update the stack」。
+- 詳しくは [portainer/README.md](portainer/README.md)。
+
+---
+
+## 2. フォルダの地図
+
+| 場所 | 中身 |
+| --- | --- |
+| `main.py` | 起動。Intents、コマンドの機能チェック（機能が OFF のコマンドを止める） |
+| `cogs/` | 機能ごとのファイル（下の表） |
+| `economy/` | レベル・FP・ショップ・実績・予想・ブラックジャックなどの中身（Discord に依存しない処理が多い） |
+| `economy/config.py` | **数値の設定**（XP・FP の量、デイリー、ブラックジャックの上限など） |
+| `economy/db.py` | SQLite の表の定義と読み書き（`EconomyDB`） |
+| `economy/features.py` | 機能の ON/OFF の一覧と、コマンド → 機能の対応表 `COMMANDS` |
+| `economy/achievements.py` | 実績の定義 |
+| `vctfan/` | ファンサイトからデータを読む（試合・ニュース）、サイトへのスナップショット送信 |
+| `web/server.py` | ダッシュボード（Discord ログイン・管理画面の API） |
+| `web/site_api.py` | サイト用 API（`/api/site/v1/...`）。サイト側のコードと形を合わせている |
+| `web/member_api.py` | マイページ用 API（`/api/my/...`。中身は site_api と同じ処理） |
+| `web/static/` | ダッシュボードの画面（`app.js` / `app.css` / `index.html`） |
+| `web/static/me/` | マイページ（`me.js` / `me.css`）。`site/*.css` はサイトの CSS の写し |
+| `portainer/` | 本番の起動と自動更新 |
+| `tests/` | テスト（pytest） |
+| `data/` | 本番のデータ（**ほとんどはコミットしない**。下の「コミットしてはいけないもの」） |
+
+### cogs（機能）の主なもの
+
+| ファイル | 機能 |
+| --- | --- |
+| `card.py` | レベル・FP の記録（チャット・リアクション・VC）、`/profile` `/daily` `/ranking`、レベルアップ通知 |
+| `achievements.py` | 実績の判定・通知、`/achievement` |
+| `shop.py` | `/shop` `/customize`（プロフィールカードの着せ替え） |
+| `blackjack.py` | `/blackjack`（FP を賭ける） |
+| `predict.py` | VCT の試合予想 |
+| `vct.py` | `/vct`、ライブパネル、ニュース・試合開始・結果の自動お知らせ |
+| `intro.py` | 自己紹介 |
+| `poll.py` | 投票パネル |
+| `sticky.py` | パネルを常にチャンネルの一番下に置く |
+| `compose.py` | ダッシュボードで作ったメッセージのボタン |
+| `dashboard.py` | ダッシュボードの起動 |
+| `community_sync.py` | サイトへコミュニティの集計を送る |
+| `valo.py` `newvalo.py` `vc_recruitment.py` など | VALORANT 戦績・募集・VC 関連 |
+| `apex.py` | Apex のマップローテーション（`/map` など。環境変数 `APEX_API_KEY` が必要） |
+
+---
+
+## 3. 設定の 3 つの置き場所
+
+何かを変えたいときは、まずどこで変えるものかを見分ける。
+
+| 置き場所 | 何を変えるか | 誰がどう変えるか |
+| --- | --- | --- |
+| **ダッシュボード** | 機能の ON/OFF、通知・パネルのチャンネル、ショップの商品、メンバーの FP 編集、投票、投稿など（サーバーごと） | 運営者がブラウザで操作。**コードの変更は要らない** |
+| **`economy/config.py`** | XP・FP の量、デイリー（金額・毎朝の更新時刻）、ブラックジャックの上限など（全サーバー共通） | コードを変えて PR → マージ → Restart |
+| **`.env`（環境変数）** | トークン・API キー・URL | 運営者が Portainer で入力 → Update the stack。**AI は値を見ない・聞かない** |
+
+決まり: **ダッシュボードで設定できることは、スラッシュコマンドを作らない**（ダッシュボードに寄せる）。
+
+### 環境変数の名前（値は書かない）
+
+`DISCORD_TOKEN` / `DISCORD_CLIENT_SECRET` / `DASHBOARD_URL` / `DASHBOARD_PORT` / `TS_AUTHKEY` / `SITE_API_SECRET` / `VCTFAN_URL` / `VCTFAN_SYNC_SECRET` / `VCTFAN_GUILD_ID` / `TWITCH_CLIENT_ID` / `TWITCH_ACCESS_TOKEN` / `HENRIK_API_KEY` / `APEX_API_KEY`
+（説明は `.env.example`。Portainer 側には `BOT_SRC_DIR` `BOT_DATA_DIR` `AUTO_UPDATE` もある）
+
+---
+
+## 4. BOT の決まりごと
+
+- 埋め込み（Embed）に **fields を使わない**。`description` 1 つに見出しと Markdown で書く。
+- エラーは本人だけに見える形（ephemeral）で返す。
+- 管理用コマンドは `@app_commands.default_permissions(administrator=True)`（グループなら Group 側）で管理者だけに見せ、説明の先頭に「【管理者】」を付ける。
+- メンバーに見えるコマンドはなるべく増やさない。
+- 機能に属するコマンドを足したら `economy/features.py` の `COMMANDS` にも書く。自動の処理やパネルのボタンは `features.is_on` / `features.deny` で止める。
+- 絵文字は BOT のアプリ絵文字（`economy/emojis.py` の `e("名前")`）を使う。他のサーバーの絵文字 ID を直接書かない（BOT が変わると表示されない）。
+- 見た目は VALORANT 風（角を斜めに切った四角）。丸い「AI っぽい」UI やカラフルな絵文字は使わない。
+- マイページ（`web/static/me/`）はサイトのマイページと同じ見た目。`web/static/me/site/*.css` はサイト（Dalz-gg/VCT の `web/app/styles`）の写しなので、直接いじらず、色などは `me.css` で上書きする。ダッシュボードのマイページは青・水色が基調（サイトは赤）。
+- サイト用 API（`web/site_api.py`）の返す形を変えるときは、サイト側（Dalz-gg/VCT の `web/lib/bot/`）も合わせて直す必要がある。片方だけ変えない。
+
+### コミットしてはいけないもの
+
+`.env`、`tailscale/state/`、`*.db`、`data/*.json`、`data/shop/`、`data/dashboard_uploads/`、`data/font.ttf`
+（運営者のサーバーのフォルダの場所も書かない。compose では変数にしてある）
+
+---
+
+## 5. 変更の進め方
+
+### 基本の流れ
+
+1. 運営者の要望を短く言い直して確認する（あいまいなら質問する）。
+2. **機能ごとに 1 つのブランチ・1 つの PR**。`main` に直接コミットしない。
+3. コードを変え、テストを足す（`tests/`）。
+4. テストを動かす: `python -m pytest -q`
+   - `data/font.ttf` が無い環境では `test_intro` の wrap_text と `test_sticky_emoji` の 2 件が落ちる（既知。気にしない）。
+5. PR を作る。説明は日本語で「何を変えたか・なぜか・どう確かめたか」。
+6. 運営者に「マージしてよいか」を確認してから **Squash and merge**。
+7. マージ後、運営者に「Portainer で **dalz-bot を Restart** してください」と伝える。
+8. `main` を取り込むときは `git merge origin/main`（force push しない・履歴を書き換えない）。
+
+### AI が GitHub に直接書けないとき（ChatGPT や Gemini のチャットなど）
+
+運営者が GitHub の Web 画面で貼り付ける。AI は次の形で渡す:
+
+- 変えるファイルのパスと、**ファイル全体**（部分だけだと貼り間違いが起きる）。長すぎるファイルは「どの行の何を何に変えるか」を、前後の行ごと示す。
+- 運営者の手順（[docs/AI_OPERATOR_GUIDE.md](docs/AI_OPERATOR_GUIDE.md) の「GitHub の Web 画面で直す」）に沿って、どのボタンを押すかまで書く。
+- テストを自分で動かせない場合は、そう伝える。このリポジトリには GitHub 上で自動でテストを動かす仕組み（CI）が無いので、変更は小さく分け、Restart 後に運営者が確かめる項目（どのコマンドを打つ・どの画面を開く）を書く。
+
+### 戻し方（壊れたとき）
+
+GitHub → Pull requests → Closed → 原因の PR を開く → 「Revert」→ できた PR をマージ → dalz-bot を Restart。
+
+---
+
+## 6. よくある作業
+
+| やりたいこと | どこを変えるか |
+| --- | --- |
+| XP・FP の量、デイリーの金額や更新時刻を変える | `economy/config.py`（数値だけ。テストの期待値もずれることがある） |
+| 機能を止める・使う | ダッシュボード → BOT設定 → 機能の ON/OFF（コード変更なし） |
+| ショップの商品を足す・値段を変える | ダッシュボード → ショップ（コード変更なし） |
+| 通知やパネルのチャンネルを決める | ダッシュボード → BOT設定（コード変更なし） |
+| 実績を足す | `economy/achievements.py`（定義を足す）＋必要なら判定の処理。テストあり |
+| 新しいコマンドを作る | `cogs/` にファイルかメソッドを足す → `features.COMMANDS` → 管理用なら管理者だけに見せる |
+| マイページの見た目・文言 | `web/static/me/me.js` / `me.css`（サイトと同じ見た目を保つ） |
+| ダッシュボードの画面 | `web/static/app.js` / `app.css`、API は `web/server.py` |
+| ニュース・試合の自動お知らせの動き | `cogs/vct.py`（データはサイトから読む） |
+
+---
+
+## 7. 困ったとき
+
+| 症状 | まず見るところ |
+| --- | --- |
+| BOT が反応しない | Portainer → Containers → `dalz-bot` が running か。Logs の最後のエラー |
+| Restart 後に起動しない | Logs の `Traceback`。直前にマージした PR を Revert して Restart |
+| ダッシュボードが開かない | `tailscale` コンテナが running か。`DASHBOARD_URL` |
+| サイトのマイページで「BOT がオフライン」 | BOT が動いているか。`SITE_API_SECRET` がサイト側と同じか |
+| 自動のお知らせが来ない | ダッシュボードの投稿先の設定、機能の ON/OFF、BOT のチャンネル権限 |
+
+Logs の見方: Portainer → Containers → `dalz-bot` → Logs（右上で行数を増やせる）。エラーの文章は運営者にそのまま貼ってもらってよい（**トークンなどの秘密が写っていないか確認してもらう**）。
+
+---
+
+## 8. してはいけないこと
+
+- 秘密の値を探す・表示する・保存する・チャットに貼らせる。
+- `main` に直接コミットする、force push する、履歴を書き換える。
+- 運営者の確認なしにデータを消す処理を動かす（`data/` の DB は本番のメンバーのデータ）。
+- VLR.gg と Liquipedia を自動・定期で取得する（利用規約）。
+- FP を現金・景品と結びつける機能。
+- 運営者のメールアドレスを外部へのリクエストに入れる。
