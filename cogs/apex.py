@@ -1,4 +1,5 @@
 import asyncio
+import io
 import json
 import os
 import time
@@ -8,6 +9,7 @@ import aiohttp
 import discord
 from discord import app_commands
 from discord.ext import commands, tasks
+from PIL import Image, ImageEnhance
 
 from economy.emojis import e
 
@@ -19,26 +21,23 @@ DEFAULT_429_COOLDOWN = 60
 
 APEX_EMOJI = "<:apex:1583087291864453154>"
 
+# --- 画像の明るさ補正設定（好みに合わせて調整できます） ---
+TARGET_HIGHLIGHT = 220  # 自動補正時に上位2%の明るさが目指す値（0〜255、大きいほど明るい）
+MAX_BRIGHTNESS = 2.0  # 自動補正の最大倍率
+FORCE_BRIGHTNESS: float | None = None  # 数値を指定（例: 1.7）すると自動判定せず固定倍率で補正
+IMAGE_CONTRAST = 1.08  # コントラスト補正（1.0で変更なし）
+IMAGE_COLOR = 1.15  # 彩度補正（1.0で変更なし）
+MAX_IMAGE_BYTES = 10 * 1024 * 1024  # ダウンロードする画像サイズの上限（10MB）
+MAX_IMAGE_CACHE = 16  # メモリに保持する補正済み画像の上限枚数
+
 # 表示順とモードラベル（カジュアル -> ランク）
 DISPLAY_MODES = (
     ("battle_royale", "カジュアル"),
     ("ranked", "ランク"),
 )
 
-# 自前の枠付き画像（URL）を使う場合はマップ名とURLを登録
-CUSTOM_MAP_URLS = {
-    # "World's Edge": "https://example.com/worlds_edge_framed.png",
-    # "Storm Point": "https://example.com/storm_point_framed.png",
-}
-
-# ローカルの枠付き画像を使う場合はマップ名とパスを登録（URLより優先）
-BASE_DIR = Path(__file__).resolve().parent.parent
-LOCAL_MAP_IMAGES = {
-    # "World's Edge": BASE_DIR / "images" / "worlds_edge.png",
-    # "Storm Point": BASE_DIR / "images" / "storm_point.png",
-}
-
 # サーバーごとの固定表示チャンネル・投稿済みメッセージIDの保存先（自動生成）
+BASE_DIR = Path(__file__).resolve().parent.parent
 STATE_FILE = BASE_DIR / "data" / "apex_map_state.json"
 
 
@@ -58,6 +57,47 @@ def save_state(state: dict[str, dict]) -> None:
     tmp_path = STATE_FILE.with_suffix(".tmp")
     tmp_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
     tmp_path.replace(STATE_FILE)
+
+
+def enhance_image_bytes(raw_bytes: bytes) -> tuple[bytes, int, float]:
+    with Image.open(io.BytesIO(raw_bytes)) as src:
+        if src.mode in ("RGBA", "LA") or (src.mode == "P" and "transparency" in src.info):
+            rgba = src.convert("RGBA")
+            bg = Image.new("RGB", rgba.size, (43, 45, 49))
+            bg.paste(rgba, mask=rgba.getchannel("A"))
+            img = bg
+        else:
+            img = src.convert("RGB")
+
+        p98 = 255
+        if FORCE_BRIGHTNESS is not None:
+            gain = FORCE_BRIGHTNESS
+        else:
+            hist = img.convert("L").histogram()
+            total = sum(hist)
+            if total > 0:
+                target_count = total * 0.98
+                acc = 0
+                for val, count in enumerate(hist):
+                    acc += count
+                    if acc >= target_count:
+                        p98 = val
+                        break
+            if p98 < TARGET_HIGHLIGHT:
+                gain = min(MAX_BRIGHTNESS, TARGET_HIGHLIGHT / max(p98, 1))
+            else:
+                gain = 1.0
+
+        if gain > 1.02 or gain < 0.98:
+            img = ImageEnhance.Brightness(img).enhance(gain)
+            if IMAGE_CONTRAST != 1.0:
+                img = ImageEnhance.Contrast(img).enhance(IMAGE_CONTRAST)
+            if IMAGE_COLOR != 1.0:
+                img = ImageEnhance.Color(img).enhance(IMAGE_COLOR)
+
+        out = io.BytesIO()
+        img.save(out, format="JPEG", quality=92)
+        return out.getvalue(), p98, gain
 
 
 def extract_map_info(data: dict, mode_key: str) -> dict:
@@ -128,15 +168,18 @@ def is_state_changed(old_state: dict | None, new_state: dict) -> bool:
     return False
 
 
-def build_map_embed(mode_key: str, mode_label: str, info: dict) -> tuple[discord.Embed, discord.File | None]:
+def build_map_embed(
+    mode_key: str,
+    mode_label: str,
+    info: dict,
+    image_bytes: bytes | None = None,
+) -> tuple[discord.Embed, discord.File | None]:
     current_name = info["current_name"]
     start_ts = info["start_ts"]
     end_ts = info["end_ts"]
     next_name = info["next_name"]
     next_start_ts = info["next_start_ts"]
 
-    # 背景グレーのタイムスタンプを避けてプレーンな「20:00 ～ 0:00」にしたい場合は
-    # datetime.fromtimestamp(..., tz=ZoneInfo("Asia/Tokyo")).strftime("%-H:%M") に差し替えてください
     if start_ts is not None:
         time_range = f" → <t:{start_ts}:t> ～ <t:{end_ts}:t>"
     else:
@@ -150,19 +193,13 @@ def build_map_embed(mode_key: str, mode_label: str, info: dict) -> tuple[discord
     )
 
     embed = discord.Embed(description=description, color=0x2B2D31)
-
-    # 画像の優先順位: ローカルファイル -> カスタムURL -> APIの画像URL
     file_to_send = None
-    local_path = LOCAL_MAP_IMAGES.get(current_name)
-    if local_path is not None and local_path.is_file():
-        attachment_name = f"map_{mode_key}{local_path.suffix or '.png'}"
-        file_to_send = discord.File(local_path, filename=attachment_name)
-        embed.set_image(url=f"attachment://{attachment_name}")
-    else:
-        image_url = CUSTOM_MAP_URLS.get(current_name) or info.get("asset")
-        if image_url:
-            embed.set_image(url=image_url)
-
+    if image_bytes is not None:
+        filename = f"map_{mode_key}.jpg"
+        file_to_send = discord.File(io.BytesIO(image_bytes), filename=filename)
+        embed.set_image(url=f"attachment://{filename}")
+    elif info.get("asset"):
+        embed.set_image(url=info["asset"])
     return embed, file_to_send
 
 
@@ -180,8 +217,10 @@ class ApexMapCog(commands.Cog):
         self._cache_wall_time = 0.0
         self._earliest_end_ts: int | None = None
         self._retry_after = 0.0
+        self._image_cache: dict[str, bytes] = {}
 
         self._fetch_lock = asyncio.Lock()
+        self._image_lock = asyncio.Lock()
         self._post_lock = asyncio.Lock()
 
     async def cog_load(self):
@@ -276,6 +315,39 @@ class ApexMapCog(commands.Cog):
             self._retry_after = 0.0
             return data
 
+    # --- 画像の取得・明るさ補正 ---
+    async def fetch_enhanced_image(self, url: str | None) -> bytes | None:
+        if not url:
+            return None
+        async with self._image_lock:
+            cached = self._image_cache.get(url)
+            if cached is not None:
+                return cached
+
+            if self.session is None or self.session.closed:
+                return None
+
+            try:
+                async with self.session.get(url) as resp:
+                    if resp.status != 200:
+                        print(f"[ApexMap] 画像取得失敗 HTTP {resp.status}: {url}")
+                        return None
+                    raw = await resp.read()
+                if len(raw) > MAX_IMAGE_BYTES:
+                    print(f"[ApexMap] 画像サイズ超過のため補正をスキップ: {len(raw)} bytes")
+                    return None
+
+                enhanced, p98, gain = await asyncio.to_thread(enhance_image_bytes, raw)
+                print(f"[ApexMap] 画像を補正しました (p98={p98}, gain={gain:.2f})")
+            except Exception as err:
+                print(f"[ApexMap] 画像の取得・補正に失敗しました: {err}")
+                return None
+
+            while len(self._image_cache) >= MAX_IMAGE_CACHE:
+                self._image_cache.pop(next(iter(self._image_cache)))
+            self._image_cache[url] = enhanced
+            return enhanced
+
     # --- メッセージ削除 / 差し替え ---
     async def _delete_messages(self, guild: discord.Guild, channel_id: int | None, message_ids: list[int]) -> None:
         if not channel_id or not message_ids:
@@ -312,7 +384,8 @@ class ApexMapCog(commands.Cog):
         new_message_ids: list[int] = []
         try:
             for mode_key, mode_label in DISPLAY_MODES:
-                embed, file_to_send = build_map_embed(mode_key, mode_label, infos[mode_key])
+                image_bytes = await self.fetch_enhanced_image(infos[mode_key].get("asset"))
+                embed, file_to_send = build_map_embed(mode_key, mode_label, infos[mode_key], image_bytes)
                 if file_to_send is not None:
                     msg = await target_channel.send(embed=embed, file=file_to_send, silent=True)
                 else:
@@ -378,9 +451,9 @@ class ApexMapCog(commands.Cog):
             return await interaction.response.send_message(f"{e('cross')}サーバー内でのみ使用できます。", ephemeral=True)
 
         perms = channel.permissions_for(interaction.guild.me)
-        if not (perms.view_channel and perms.send_messages and perms.embed_links):
+        if not (perms.view_channel and perms.send_messages and perms.embed_links and perms.attach_files):
             return await interaction.response.send_message(
-                f"{e('cross')}{channel.mention} に「チャンネルを見る」「メッセージを送信」「埋め込みリンク」の権限がありません。",
+                f"{e('cross')}{channel.mention} に「チャンネルを見る」「メッセージを送信」「埋め込みリンク」「ファイルを添付」の権限がありません。",
                 ephemeral=True,
             )
 
@@ -460,7 +533,8 @@ class ApexMapCog(commands.Cog):
             return await self._reply_error(interaction, f"{e('cross')}APIレスポンスの取得または解析に失敗しました。")
 
         for mode_key, mode_label in target_modes:
-            embed, file_to_send = build_map_embed(mode_key, mode_label, infos[mode_key])
+            image_bytes = await self.fetch_enhanced_image(infos[mode_key].get("asset"))
+            embed, file_to_send = build_map_embed(mode_key, mode_label, infos[mode_key], image_bytes)
             if file_to_send is not None:
                 await interaction.followup.send(embed=embed, file=file_to_send)
             else:
