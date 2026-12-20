@@ -12,6 +12,7 @@ const TABS = [
   ["home", "board", "ホーム", "サーバーの概要"], ["members", "users", "メンバー", "一覧・詳細・編集"],
   ["achievements", "trophy", "実績", "カテゴリーごとの達成状況"], ["shop", "cart", "ショップ", "商品の登録・編集"],
   ["compose", "megaphone", "投稿", "埋め込み・V2メッセージを作って送る"], ["polls", "chart", "投票", "投票を作る・結果を見る"], ["settings", "gear", "BOT設定", "通知・パネル・BOTが使うチャンネル"],
+  ["guard", "lock", "荒らし対策", "スパム・荒らしの自動対処"],
   ["discord", "shield", "サーバー設定", "Discordサーバーの名前・アイコンなど"], ["logs", "list", "操作ログ", "運営の操作の記録"],
 ];
 const state = {
@@ -351,7 +352,7 @@ async function renderPage() {
   if (!page.querySelector(".page-head, .member-head, .hero")) page.replaceChildren(skeleton());
   try {
     const build = state.memberId ? memberPage
-      : { home: homePage, members: membersPage, achievements: achievementsPage, logs: logsPage, compose: composeTab, discord: discordPage, polls: pollsPage }[state.tab];
+      : { home: homePage, members: membersPage, achievements: achievementsPage, logs: logsPage, compose: composeTab, discord: discordPage, polls: pollsPage, guard: guardPage }[state.tab];
     const nodes = await build();
     if (id === state.renderId) present(page, nodes);
   } catch (err) {
@@ -663,6 +664,236 @@ function panelsCard() {
   });
   return card("list", "ピン止め中のパネル", "新しいメッセージが来るたびに一番下へ送り直しているパネルです。",
     el("div", { class: "list" }, rows.length ? rows : el("div", { class: "empty", text: "ピン止め中のパネルはありません。" })));
+}
+
+// ==========================================
+// 荒らし対策（economy/antispam.py）。画面で変えた内容は「保存」を押すまで反映しない
+// ==========================================
+const GUARD_DURATIONS = [[1, "1分"], [5, "5分"], [10, "10分"], [30, "30分"], [60, "1時間"], [180, "3時間"], [360, "6時間"],
+  [720, "12時間"], [1440, "1日"], [4320, "3日"], [10080, "1週間"], [40320, "28日（最長）"]];
+
+async function guardPage() {
+  const d = await api(`/api/guilds/${state.guildId}/antispam`);
+  const draft = structuredClone(d.settings);
+  const page = () => document.getElementById("page");
+  let dirty = false;
+  const bar = el("div", { class: "guard-bar cut hidden" });
+  const touch = () => { dirty = true; bar.classList.remove("hidden"); };
+  const rerender = (res) => { if (page() && state.tab === "guard") present(page(), guardView(res)); };
+
+  const save = (button) => busy(button, async () => {
+    const res = await api(`/api/guilds/${state.guildId}/antispam`, { method: "PUT", json: { settings: draft } });
+    dirty = false;
+    rerender(res);
+    return res;
+  });
+
+  // data = 保存してある内容（サーバーから）。override = 画面に出す下書き（「おすすめの設定にする」のとき）
+  function guardView(data, override = null) {
+    Object.assign(d, data);
+    Object.keys(draft).forEach((k) => delete draft[k]);
+    Object.assign(draft, structuredClone(override || data.settings));
+    dirty = false;
+    bar.classList.add("hidden");
+    const saveTop = el("button", { class: "btn primary cut" }, icon("check"), "保存");
+    saveTop.onclick = () => save(saveTop);
+    const saveBar = el("button", { class: "btn primary cut sm" }, icon("check"), "保存する");
+    saveBar.onclick = () => save(saveBar);
+    const undo = el("button", { class: "btn ghost cut sm", onclick: () => rerender(d) }, "取り消す");
+    bar.replaceChildren(icon("alert"), el("span", { class: "grow", text: "未保存の変更があります" }), undo, saveBar);
+    const rules = d.meta.rules;
+    return [
+      ...pageHead("GUARD // 荒らし対策", "荒らし対策",
+        el("div", { class: "muted", text: "スパム・荒らしを見つけて自動で対処します" }), saveTop),
+      guardMainCard(),
+      guardPermCard(),
+      el("h2", { class: "section-title", text: "メッセージのルール" }),
+      el("div", { class: "guard-rules" }, rules.filter((r) => r.kind === "message").map(ruleCard)),
+      el("h2", { class: "section-title", text: "参加のルール" }),
+      el("div", { class: "guard-rules" }, rules.filter((r) => r.kind === "join").map(ruleCard)),
+      el("div", { class: "grid wide-card" }, escalationCard(), exemptCard()),
+      eventsCard(),
+      bar,
+    ];
+  }
+
+  function toggle(obj, key, label) {
+    const input = el("input", { type: "checkbox", checked: !!obj[key], "aria-label": label });
+    input.onchange = () => { obj[key] = input.checked; touch(); };
+    return input;
+  }
+
+  function durationSelect(obj, key) {
+    const list = GUARD_DURATIONS.some(([v]) => v === obj[key]) ? GUARD_DURATIONS : [[obj[key], `${obj[key]}分`], ...GUARD_DURATIONS];
+    const select = el("select", { class: "input" }, list.map(([v, t]) => el("option", { value: v, selected: v === obj[key], text: t })));
+    select.onchange = () => { obj[key] = Number(select.value); touch(); };
+    return select;
+  }
+
+  function actionFields(obj, actions) {
+    const select = el("select", { class: "input" }, Object.entries(actions).map(([k, t]) => el("option", { value: k, selected: k === obj.action, text: t })));
+    const minutes = el("label", { class: "field" }, el("span", { text: "タイムアウトの長さ" }), durationSelect(obj, "minutes"));
+    const paint = () => minutes.classList.toggle("hidden", obj.action !== "timeout");
+    select.onchange = () => { obj.action = select.value; touch(); paint(); };
+    paint();
+    return [el("label", { class: "field" }, el("span", { text: "対処" }), select), minutes];
+  }
+
+  function guardMainCard() {
+    const enabled = el("input", { type: "checkbox", checked: draft.enabled, "aria-label": "荒らし対策を使う" });
+    const status = el("div", { class: "status" });
+    const paint = () => {
+      status.replaceChildren(el("span", { class: `dot${draft.enabled ? " on" : ""}` }),
+        draft.enabled ? "有効: ルールに当てはまるメッセージ・参加に自動で対処します" : "無効: 何もしません（設定は保存できます）");
+    };
+    enabled.onchange = () => { draft.enabled = enabled.checked; touch(); paint(); };
+    paint();
+    const log = channelSelect(draft.log_channel, { textOnly: true });
+    log.firstChild.textContent = "送らない";
+    if (draft.log_channel && !state.data.channels.some((c) => c.id === draft.log_channel)) {
+      log.append(el("option", { value: draft.log_channel, selected: true, text: "（見つかりません）" }));
+    }
+    log.onchange = () => { draft.log_channel = log.value || null; touch(); };
+    const test = el("button", { class: "btn ghost cut", title: "保存してあるログのチャンネルに、試しのお知らせを1件送ります" }, icon("megaphone"), "試しに送る");
+    test.onclick = () => busy(test, () => api(`/api/guilds/${state.guildId}/antispam/test`, { method: "POST" }));
+    const reset = el("button", { class: "btn ghost cut" }, icon("reset"), "おすすめの設定にする");
+    reset.onclick = () => {
+      if (!confirm("ルールの数値・対処をおすすめの設定に戻しますか？（ログのチャンネル・対象外・NGワード・許可するサイトはそのまま。保存するまで反映しません）")) return;
+      const keep = { enabled: draft.enabled, log_channel: draft.log_channel, dm_notice: draft.dm_notice,
+        exempt_roles: draft.exempt_roles, exempt_channels: draft.exempt_channels };
+      const words = draft.rules.words.words, allow = draft.rules.links.allow;
+      const next = { ...structuredClone(d.meta.defaults), ...keep };
+      next.rules.words.words = words;
+      next.rules.links.allow = allow;
+      present(page(), guardView(d, next));
+      touch();
+    };
+    return el("div", { class: "wide-card" }, card("lock", "荒らし対策を使う",
+      "ルールごとに「何を荒らしとみなすか」と「どう対処するか」を決めます。サーバー管理・メッセージ管理の権限を持つ人と BOT は対象になりません。",
+      el("div", { class: "guard-main" },
+        el("label", { class: "switch" }, enabled, el("b", { text: "荒らし対策を使う" })),
+        status),
+      el("div", { class: "grid-2" },
+        field("検知したことを送るチャンネル（運営用）", log, "見つけた荒らしと、した対処を送ります。運営だけが見られるチャンネルがおすすめです。"),
+        el("div", { class: "field" }, el("span", { text: "本人へのお知らせ" }),
+          el("label", { class: "switch small" }, toggle(draft, "dm_notice", "本人にDMで知らせる"), "タイムアウト・キック・BAN のとき、本人に DM で理由を伝える"))),
+      el("div", { class: "actions" }, test, reset)));
+  }
+
+  function guardPermCard() {
+    const missing = d.perms.filter((p) => p.needed && !p.ok);
+    if (!missing.length) return null;
+    return el("div", { class: "wide-card" }, el("section", { class: "card cut guard-warn" },
+      el("div", { class: "card-head" }, icon("alert", "ico lg"),
+        el("div", {}, el("h2", { text: "BOT の権限が足りません" }),
+          el("p", { text: `この設定だと「${missing.map((p) => p.for).join("・")}」をするのに、BOT に「${missing.map((p) => p.label).join("」「")}」の権限が要ります。` }))),
+      el("ol", { class: "guard-steps" },
+        el("li", { text: "Discord でサーバー名 →「サーバー設定」→「ロール」を開く" }),
+        el("li", { text: `BOT のロール${d.bot_role ? `（${d.bot_role}）` : ""}を選び、「権限」で上の権限を ON にして保存` }),
+        el("li", { text: "ロールの一覧で BOT のロールを、対処したい人のロールより上にドラッグする（下にあると、その人には対処できません）" }))));
+  }
+
+  function ruleCard(rule) {
+    const conf = draft.rules[rule.key];
+    const on = el("input", { type: "checkbox", checked: conf.on, "aria-label": `${rule.label}を見る` });
+    const body = el("div", { class: "guard-rule-body" });
+    const box = el("section", { class: `guard-rule cut${conf.on ? "" : " off"}` },
+      el("div", { class: "guard-rule-head" }, icon(rule.icon, "ico lg"),
+        el("div", { class: "grow" }, el("b", { text: rule.label }), el("small", { text: rule.desc })),
+        el("label", { class: "switch" }, on)),
+      body);
+    on.onchange = () => { conf.on = on.checked; box.classList.toggle("off", !on.checked); touch(); };
+    const params = rule.params.map((p) => {
+      if (p.kind === "bool") {
+        return el("label", { class: "switch small guard-wide" }, toggle(conf, p.key, p.label), p.label);
+      }
+      if (p.kind === "list") {
+        const area = el("textarea", { class: "input", rows: 5, placeholder: p.key === "words" ? "例:\nNGワード1\nNGワード2" : "例:\nyoutube.com" });
+        area.value = (conf[p.key] || []).join("\n");
+        area.oninput = () => { conf[p.key] = area.value.split("\n").map((x) => x.trim()).filter(Boolean); touch(); };
+        return el("label", { class: "field guard-wide" }, el("span", { text: `${p.label}（${(conf[p.key] || []).length}件）` }), area,
+          p.hint ? el("small", { class: "hint", text: p.hint }) : null);
+      }
+      const input = el("input", { class: "input", type: "number", min: p.min, max: p.max, value: conf[p.key] });
+      input.onchange = () => {
+        const n = Math.max(p.min, Math.min(p.max, Math.round(Number(input.value) || p.min)));
+        input.value = n;
+        conf[p.key] = n;
+        touch();
+      };
+      return el("label", { class: "field" }, el("span", { text: `${p.label}（${p.min}〜${p.max}${p.unit}）` }),
+        el("div", { class: "guard-num" }, input, el("span", { class: "muted", text: p.unit })));
+    });
+    const actions = rule.kind === "message" ? d.meta.message_actions : d.meta.join_actions;
+    body.append(el("div", { class: "guard-grid" },
+      ...params,
+      ...actionFields(conf, actions),
+      rule.kind === "message"
+        ? el("label", { class: "switch small guard-wide" }, toggle(conf, "delete", "メッセージを消す"), "当てはまったメッセージを消す")
+        : null));
+    return box;
+  }
+
+  function escalationCard() {
+    const conf = draft.escalation;
+    const num = (key, min, max, unit) => {
+      const input = el("input", { class: "input", type: "number", min, max, value: conf[key] });
+      input.onchange = () => { conf[key] = Math.max(min, Math.min(max, Math.round(Number(input.value) || min))); input.value = conf[key]; touch(); };
+      return el("div", { class: "guard-num" }, input, el("span", { class: "muted", text: unit }));
+    };
+    return card("flame", "くり返す人への対処", "決めた時間のあいだに何度も違反した人には、ルールの対処より重い対処をします。",
+      el("label", { class: "switch small" }, toggle(conf, "on", "くり返す人への対処を使う"), "使う"),
+      el("div", { class: "grid-2" },
+        field("この時間のあいだに（1〜72）", num("hours", 1, 72, "時間")),
+        field("違反がこの回数になったら（2〜20）", num("count", 2, 20, "回"))),
+      ...actionFields(conf, d.meta.escalation_actions));
+  }
+
+  // 対象外のロール・チャンネル（選んだものを並べ、× で外す）
+  function picker(list, options, placeholder) {
+    const chips = el("div", { class: "chips" });
+    const select = el("select", { class: "input" });
+    const paint = () => {
+      chips.replaceChildren(...list.map((id) => {
+        const o = options.find((x) => x.id === id);
+        const chip = el("button", { type: "button", class: "chip cut", title: "外す" }, o ? o.name : "（見つかりません）", icon("cross"));
+        chip.onclick = () => { list.splice(list.indexOf(id), 1); touch(); paint(); };
+        return chip;
+      }));
+      if (!list.length) chips.append(el("span", { class: "muted", text: "なし" }));
+      select.replaceChildren(el("option", { value: "", text: placeholder }),
+        ...options.filter((o) => !list.includes(o.id)).map((o) => el("option", { value: o.id, text: o.name })));
+    };
+    select.onchange = () => { if (select.value) { list.push(select.value); touch(); paint(); } };
+    paint();
+    return [chips, select];
+  }
+
+  function exemptCard() {
+    const roles = state.data.bot_settings.roles.map((r) => ({ id: r.id, name: `@${r.name}` }));
+    const channels = [
+      ...state.data.bot_settings.categories.map((c) => ({ id: c.id, name: `▾ ${c.name}（カテゴリー全体）` })),
+      ...state.data.channels.map((c) => ({ id: c.id, name: `# ${c.name}` })),
+    ];
+    return card("shield", "対象外", "ここで選んだロールを持つ人・チャンネルでは、荒らし対策をしません（例: 信頼できるメンバー、BOT 用のチャンネル）。",
+      el("div", { class: "field" }, el("span", { text: "対象外のロール" }), ...picker(draft.exempt_roles, roles, "ロールを追加…")),
+      el("div", { class: "field" }, el("span", { text: "対象外のチャンネル・カテゴリー" }), ...picker(draft.exempt_channels, channels, "チャンネルを追加…")));
+  }
+
+  function eventsCard() {
+    const rows = d.events.map((e) => el("div", { class: "log-row" },
+      el("div", { class: "log-time", text: fmtTime(e.at) }),
+      el("div", { class: "log-who" }, e.avatar ? avatar(e.avatar, "avatar sm") : icon("users"),
+        e.user_id && e.avatar ? el("button", { class: "link", onclick: () => openMember(e.user_id), text: e.user || e.user_id })
+          : el("span", { text: e.user || (e.user_id ? e.user_id : "サーバー全体") })),
+      el("span", { class: "tag", text: e.label }),
+      el("div", { class: "log-detail" }, el("span", { text: e.detail }),
+        el("span", { class: "sub", text: ` → ${e.action}${e.channel ? `（${e.channel}）` : ""}` }))));
+    return el("div", { class: "wide-card" }, card("list", "最近の検知", "荒らし対策が見つけて対処した記録です（新しい50件）。",
+      el("div", { class: "logs" }, rows.length ? rows : el("div", { class: "empty", text: "まだ検知はありません。" }))));
+  }
+
+  return guardView(d);
 }
 
 // ==========================================

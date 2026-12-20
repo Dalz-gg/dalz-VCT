@@ -928,3 +928,33 @@ img.spoiler { filter: blur(18px); }
 .grid-2 { display: flex; flex-wrap: wrap; gap: 8px; }
 .grid-2 > * { flex: 1 1 220px; min-width: 0; }
 @media (max-width: 640px) { .poll-grid { grid-template-columns: 1fr; } }
+
+/* ---------- 荒らし対策 ---------- */
+.guard-main { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; margin-bottom: 14px; }
+.guard-main .status { margin: 0; }
+.guard-rules { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); margin-bottom: 24px; }
+.guard-rule { --cut: 14px; background: var(--panel); padding: 16px 18px; transition: opacity .15s; }
+.guard-rule-head { display: flex; align-items: flex-start; gap: 12px; }
+.guard-rule-head .grow { flex: 1; min-width: 0; }
+.guard-rule-head b { display: block; font-size: 15px; }
+.guard-rule-head small { color: var(--muted); font-size: 12.5px; }
+.guard-rule-body { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
+.guard-rule.off .guard-rule-body { opacity: .45; }
+.guard-grid { display: grid; gap: 0 14px; grid-template-columns: 1fr 1fr; }
+.guard-grid .field { margin-bottom: 12px; }
+.guard-wide { grid-column: 1 / -1; margin-bottom: 12px; }
+.guard-num { display: flex; align-items: center; gap: 8px; }
+.guard-num .input { width: 100%; }
+.guard-num > span { white-space: nowrap; }
+.guard-warn::before { background: #f5c542; }
+.guard-steps { margin: 0; padding-left: 20px; color: var(--sub); font-size: 13.5px; line-height: 1.9; }
+.guard-bar { position: sticky; bottom: 16px; z-index: 20; display: flex; align-items: center; gap: 12px; margin-top: 18px;
+  padding: 12px 14px 12px 16px; background: var(--panel-2); box-shadow: 0 10px 40px rgba(0, 0, 0, .5), inset 0 0 0 1px var(--line-strong); }
+.guard-bar .grow { flex: 1; font-weight: 700; }
+.guard-bar.hidden { display: none; }
+.chips .chip .ico { width: 14px; height: 14px; opacity: .7; }
+@media (max-width: 720px) {
+  .guard-rules { grid-template-columns: 1fr; }
+  .guard-grid { grid-template-columns: 1fr; }
+  .guard-bar { gap: 8px; padding: 10px 12px; font-size: 13px; }
+}

@@ -231,6 +231,24 @@ CREATE TABLE IF NOT EXISTS member_emoji_daily (
     reactions INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (guild_id, user_id, date, emoji)
 );
+-- 荒らし対策の設定（economy/antispam.py）。1サーバー1行の JSON。行が無いサーバーでは動かない
+CREATE TABLE IF NOT EXISTS antispam_settings (
+    guild_id TEXT PRIMARY KEY,
+    data TEXT NOT NULL
+);
+-- 荒らし対策が検知・対処した記録（サーバーごとに新しい500件だけ残す）
+CREATE TABLE IF NOT EXISTS antispam_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    guild_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    user_name TEXT NOT NULL DEFAULT '',
+    rule TEXT NOT NULL,        -- ルールのキー（flood など）/ escalation
+    action TEXT NOT NULL,      -- 実際にした対処の説明
+    detail TEXT NOT NULL DEFAULT '',
+    channel_id TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS antispam_events_guild ON antispam_events (guild_id, id);
 """
 
 # 名前 / 性格を一言で / 好きなゲーム / 遊べる時間・プレイスタイル / ひとこと

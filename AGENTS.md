@@ -58,6 +58,7 @@ Discord サーバー ─┬─ BOT「VCT FAN JP」（このリポジトリ。Pyt
 | `economy/db.py` | SQLite の表の定義と読み書き（`EconomyDB`） |
 | `economy/features.py` | 機能の ON/OFF の一覧と、コマンド → 機能の対応表 `COMMANDS` |
 | `economy/achievements.py` | 実績の定義 |
+| `economy/antispam.py` | 荒らし対策のルールの定義・判定・設定の保存（Discord への操作は `cogs/antispam.py`） |
 | `vctfan/` | ファンサイトからデータを読む（試合・ニュース）、サイトへのスナップショット送信 |
 | `web/server.py` | ダッシュボード（Discord ログイン・管理画面の API） |
 | `web/site_api.py` | サイト用 API（`/api/site/v1/...`）。サイト側のコードと形を合わせている |
@@ -86,6 +87,7 @@ Discord サーバー ─┬─ BOT「VCT FAN JP」（このリポジトリ。Pyt
 | `community_sync.py` | サイトへコミュニティの集計を送る |
 | `valo.py` `newvalo.py` `vc_recruitment.py` など | VALORANT 戦績・募集・VC 関連 |
 | `apex.py` | Apex のマップローテーション（`/map` など。環境変数 `APEX_API_KEY` が必要） |
+| `antispam.py` | 荒らし対策（連投・NGワード・招待リンク・レイドなど）。設定はダッシュボードの「荒らし対策」タブだけ（コマンドは無い） |
 
 ---
 
@@ -95,7 +97,7 @@ Discord サーバー ─┬─ BOT「VCT FAN JP」（このリポジトリ。Pyt
 
 | 置き場所 | 何を変えるか | 誰がどう変えるか |
 | --- | --- | --- |
-| **ダッシュボード** | 機能の ON/OFF、通知・パネルのチャンネル、ショップの商品、メンバーの FP 編集、投票、投稿など（サーバーごと） | 運営者がブラウザで操作。**コードの変更は要らない** |
+| **ダッシュボード** | 機能の ON/OFF、荒らし対策のルール、通知・パネルのチャンネル、ショップの商品、メンバーの FP 編集、投票、投稿など（サーバーごと） | 運営者がブラウザで操作。**コードの変更は要らない** |
 | **`economy/config.py`** | XP・FP の量、デイリー（金額・毎朝の更新時刻）、ブラックジャックの上限など（全サーバー共通） | コードを変えて PR → マージ → Restart |
 | **`.env`（環境変数）** | トークン・API キー・URL | 運営者が Portainer で入力 → Update the stack。**AI は値を見ない・聞かない** |
 
