@@ -32,6 +32,7 @@ FEATURES: dict[str, Feature] = {
     "predict": Feature("試合予想", "VCT の試合予想の自動投稿、/predict", "predict", ("economy",)),
     "vct": Feature("VCT 情報", "/vct の結果・日程・トーナメント表、ライブパネル、自動のお知らせ", "megaphone"),
     "valorant": Feature("VALORANT 戦績", "/valo-rank /valo-status と VALORANT ポータル", "crosshair"),
+    "apex_recruitment": Feature("Apex ランク募集", "Apex Legends の3人ランク募集パネル", "crosshair"),
     "intro": Feature("自己紹介", "/intro と自己紹介パネル", "intro"),
     "poll": Feature("投票", "投票パネル（作るのは運営）", "chart"),
 }
@@ -45,6 +46,7 @@ COMMANDS: dict[str, str] = {
     "predict": "predict", "predict_admin": "predict",
     "vct": "vct", "vct_panel": "vct",
     "valo-rank": "valorant", "valo-status": "valorant", "send_valo_portal": "valorant",
+    "apex_recruit_panel": "apex_recruitment",
     "intro": "intro",
     "poll": "poll",
 }
