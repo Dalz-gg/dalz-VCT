@@ -22,6 +22,7 @@ from aiohttp import web
 from PIL import Image
 
 from economy import achievements as ach_mod
+from economy import antispam
 from economy import config, features, member_admin, rank_roles, shop_admin
 from economy import polls as PL
 from economy.member_actions import ledger_label
@@ -198,6 +199,9 @@ class Dashboard:
             web.delete("/api/guilds/{gid}/members/{uid}/items/{iid}", self.member_remove_item),
             web.get("/api/guilds/{gid}/achievements", self.achievement_stats),
             web.get("/api/guilds/{gid}/logs", self.logs),
+            web.get("/api/guilds/{gid}/antispam", self.get_antispam),
+            web.put("/api/guilds/{gid}/antispam", self.set_antispam),
+            web.post("/api/guilds/{gid}/antispam/test", self.test_antispam),
             web.get("/api/guilds/{gid}/discord", self.discord_settings),
             web.patch("/api/guilds/{gid}/discord", self.set_discord_settings),
             web.post("/api/guilds/{gid}/discord/image", self.set_discord_image),
@@ -737,6 +741,103 @@ class Dashboard:
         await bot_settings.set_id(guild.id, key, value)
         await self.log(guild, member, "設定", f"{setting.label}: {name}")
         return ok(message=f"{setting.label}を「{name}」にしました。")
+
+    # ==========================================
+    # API: 荒らし対策（economy/antispam.py・cogs/antispam.py）
+    # ==========================================
+    ANTISPAM_PERMS = (("manage_messages", "メッセージの管理", "メッセージを消す"),
+                      ("moderate_members", "メンバーをタイムアウト", "タイムアウト"),
+                      ("kick_members", "メンバーをキック", "キック"),
+                      ("ban_members", "メンバーをBAN", "BAN"))
+
+    @staticmethod
+    def _antispam_uses(settings) -> set[str]:
+        """設定で使っている対処（ON のルールだけ）"""
+        uses = set()
+        for key, rule in settings["rules"].items():
+            if rule["on"]:
+                uses.add(rule["action"])
+                if rule.get("delete"):
+                    uses.add("delete")
+        if settings["escalation"]["on"]:
+            uses.add(settings["escalation"]["action"])
+        return uses
+
+    def _antispam_perms(self, guild, settings) -> list[dict]:
+        need = {"manage_messages": "delete", "moderate_members": "timeout", "kick_members": "kick", "ban_members": "ban"}
+        mine = guild.me.guild_permissions
+        return [{"key": key, "label": label, "for": what, "ok": bool(getattr(mine, key, False)),
+                 "needed": need[key] in self._antispam_uses(settings)} for key, label, what in self.ANTISPAM_PERMS]
+
+    async def _antispam_json(self, guild) -> dict:
+        settings = await antispam.get(guild.id)
+        events = []
+        for e in await antispam.events(guild.id):
+            user = guild.get_member(int(e["user_id"])) if e["user_id"].isdigit() and e["user_id"] != "0" else None
+            channel = guild.get_channel_or_thread(int(e["channel_id"])) if e["channel_id"] else None
+            events.append({
+                "at": e["created_at"], "rule": e["rule"], "label": antispam.rule_label(e["rule"]),
+                "user_id": e["user_id"] if e["user_id"] != "0" else None,
+                "user": user.display_name if user else e["user_name"] or None,
+                "avatar": user.display_avatar.url if user else None,
+                "channel": f"#{channel.name}" if channel else None,
+                "action": e["action"], "detail": e["detail"],
+            })
+        return {"settings": settings, "meta": antispam.meta(), "events": events,
+                "perms": self._antispam_perms(guild, settings),
+                "bot_role": guild.me.top_role.name if getattr(guild.me, "top_role", None) else None}
+
+    async def get_antispam(self, request):
+        guild, _ = self.member_of(request)
+        return ok(**await self._antispam_json(guild))
+
+    async def set_antispam(self, request):
+        guild, member = self.member_of(request)
+        body = await request.json()
+        settings = antispam.normalize(body.get("settings"))
+        if settings["log_channel"]:
+            log = guild.get_channel(int(settings["log_channel"]))
+            if not isinstance(log, discord.TextChannel):
+                raise _http_error(400, "ログを送るチャンネルが見つかりません。選び直してください。")
+            perms = log.permissions_for(guild.me)
+            if not (perms.view_channel and perms.send_messages and perms.embed_links):
+                raise _http_error(400, f"BOTが #{log.name} に投稿できません。チャンネルの権限で「メッセージを送信」と「埋め込みリンク」を許可してください。")
+        settings["exempt_roles"] = [r for r in settings["exempt_roles"] if guild.get_role(int(r))]
+        settings["exempt_channels"] = [c for c in settings["exempt_channels"] if guild.get_channel(int(c))]
+        # キック・BAN を自動でさせる設定は、自分もその権限を持っている人だけが保存できる
+        uses, mine = self._antispam_uses(settings), member.guild_permissions
+        if "ban" in uses and not (mine.administrator or getattr(mine, "ban_members", False)):
+            raise _http_error(403, "BAN を使う設定は、「メンバーをBAN」の権限を持つ人だけが保存できます。")
+        if "kick" in uses and not (mine.administrator or getattr(mine, "kick_members", False)):
+            raise _http_error(403, "キックを使う設定は、「メンバーをキック」の権限を持つ人だけが保存できます。")
+        before = await antispam.get(guild.id)
+        await antispam.save(guild.id, settings)
+        on = [antispam.rule_label(k) for k, r in settings["rules"].items() if r["on"]]
+        state = "有効" if settings["enabled"] else "無効"
+        await self.log(guild, member, "設定", f"荒らし対策: {state}（ON のルール: {'・'.join(on) or 'なし'}）")
+        message = "荒らし対策の設定を保存しました。"
+        if settings["enabled"] != before["enabled"]:
+            message = f"荒らし対策を{state}にしました。"
+        result = await self._antispam_json(guild)
+        missing = [p["label"] for p in result["perms"] if p["needed"] and not p["ok"]]
+        note = f"BOTに「{'」「'.join(missing)}」の権限がありません。サーバー設定のロールで付けてください。" if settings["enabled"] and missing else None
+        return ok(message=message, note=note, **result)
+
+    async def test_antispam(self, request):
+        """ログのチャンネルに、試しのお知らせを1件送る"""
+        guild, member = self.member_of(request)
+        settings = await antispam.get(guild.id)
+        log = guild.get_channel(int(settings["log_channel"])) if settings["log_channel"] else None
+        if not isinstance(log, discord.TextChannel):
+            raise _http_error(400, "先にログを送るチャンネルを選んで保存してください。")
+        embed = discord.Embed(description="### 荒らし対策: テスト\nダッシュボードからの試しの送信です。"
+                                          "荒らしを見つけて対処すると、ここにお知らせが届きます。", color=0xFF4655)
+        try:
+            await log.send(embed=embed)
+        except discord.HTTPException as err:
+            raise _http_error(400, f"送れませんでした（{err.text or err.status}）。BOTの権限を確認してください。")
+        await self.log(guild, member, "設定", f"荒らし対策のログを試しに送信: #{log.name}")
+        return ok(message=f"#{log.name} に試しのお知らせを送りました。")
 
     async def set_notify(self, request):
         guild, member = self.member_of(request)
