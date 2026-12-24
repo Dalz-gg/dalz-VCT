@@ -25,6 +25,7 @@ from economy import achievements as ach_mod
 from economy import antispam
 from economy import config, features, member_admin, rank_roles, shop_admin
 from economy import polls as PL
+from economy import apex_link as AX
 from economy.member_actions import ledger_label
 from economy import compose
 from economy import settings as bot_settings
@@ -45,7 +46,7 @@ STATE_COOKIE = "dz_state"
 SESSION_SECONDS = 30 * 24 * 3600
 SESSIONS_PATH = os.path.join(config.DATA_DIR, "dashboard_sessions.json")  # 再起動してもログインを保つ（Git には入れない）
 NOTIFY_MODES = ("same", "channel", "off")
-PANEL_KINDS = ("command_guide", "wallet_panel", "level_panel", "achievement_panel")  # 画面から置けるピン止めパネル（wallet_panel は FPの案内パネル。種類名は互換のため。自己紹介は専用の設定から）
+PANEL_KINDS = ("command_guide", "wallet_panel", "level_panel", "achievement_panel", "apex_panel")  # 画面から置けるピン止めパネル（wallet_panel は FPの案内パネル。種類名は互換のため。自己紹介は専用の設定から）
 MEMBER_SORTS = ("xp", "dp", "messages", "reactions", "vc_seconds", "achievements", "joined")
 PAGE_SIZE = 50
 VIA = "（Web）"
@@ -197,6 +198,7 @@ class Dashboard:
             web.delete("/api/guilds/{gid}/members/{uid}/achievements/{aid}", self.member_revoke),
             web.post("/api/guilds/{gid}/members/{uid}/items", self.member_give_item),
             web.delete("/api/guilds/{gid}/members/{uid}/items/{iid}", self.member_remove_item),
+            web.delete("/api/guilds/{gid}/members/{uid}/apex", self.member_unlink_apex),
             web.get("/api/guilds/{gid}/achievements", self.achievement_stats),
             web.get("/api/guilds/{gid}/logs", self.logs),
             web.get("/api/guilds/{gid}/antispam", self.get_antispam),
@@ -697,17 +699,24 @@ class Dashboard:
         return {"pages": pages, "roles": roles, "categories": categories, "staff": staff}
 
     async def create_rank_roles(self, request):
-        """アイアン〜レディアントのランクロールをまとめて作り、設定に入れる"""
+        """ランクロール（game: valorant / apex）をまとめて作り、設定に入れる"""
         guild, member = self.member_of(request)
+        try:
+            game = (await request.json()).get("game") or "valorant"
+        except ValueError:
+            game = "valorant"
+        if game not in rank_roles.GAMES:
+            raise _http_error(400, "ゲームを選んでください。")
         if not guild.me.guild_permissions.manage_roles:
             raise _http_error(400, "BOTに「ロールの管理」権限がありません。サーバー設定のロールでBOTに付けてください。")
         try:
-            r = await rank_roles.create_rank_roles(guild, reason=f"ダッシュボード（{member.display_name}）")
+            r = await rank_roles.create_rank_roles(guild, reason=f"ダッシュボード（{member.display_name}）", game=game)
         except discord.Forbidden:
             raise _http_error(400, "ロールを作れませんでした。BOTのロールを、ほかのロールより上に移してください。")
         parts = [f"作成 {len(r['created'])}", f"既存を使用 {len(r['linked'])}", f"設定済み {len(r['kept'])}"]
-        await self.log(guild, member, "設定", "ランクロールをまとめて作成（" + "・".join(parts) + "）")
-        return ok(result=r, message="ランクロール: " + "・".join(parts))
+        label = "Apexランクロール" if game == "apex" else "ランクロール"
+        await self.log(guild, member, "設定", f"{label}をまとめて作成（" + "・".join(parts) + "）")
+        return ok(result=r, message=f"{label}: " + "・".join(parts))
 
     async def set_bot_setting(self, request):
         guild, member = self.member_of(request)
@@ -1400,7 +1409,29 @@ class Dashboard:
             fields=[{"key": k, "label": label, "value": member_admin.field_value(stats, k)} for k, (label, _, _) in member_admin.FIELDS.items()],
             resets=[{"key": k, "label": label} for k, (label, _) in RESET_PARTS.items()],
             can_edit=viewer.guild_permissions.administrator,
+            apex=await self.apex_json(target),
         )
+
+    async def apex_json(self, member) -> dict | None:
+        """Apex の連携（無ければ None）"""
+        link = await AX.get_link(member.id)
+        if not link:
+            return None
+        d = link["data"]
+        return {"player": link["player"], "platform": AX.PLATFORMS.get(link["platform"], link["platform"]),
+                "rank": AX.rank_label(d), "rp": d.get("rank_score", 0), "level": d.get("level", 0),
+                "status": AX.STATUS_JA[AX.status(d)], "updated": AX.ago(link.get("fetched_at"), time.time())}
+
+    async def member_unlink_apex(self, request):
+        """運営が Apex の連携を解除する（ほかの人の名前で登録されたときなど）。ランクロールも外す"""
+        guild, admin = self.member_of(request, admin=True)
+        target = self.target_of(guild, request)
+        cog = self.bot.get_cog("ApexLinkCog")
+        removed = await cog.unlink(target) if cog else await AX.delete_link(target.id)
+        if not removed:
+            raise _http_error(400, "このメンバーは Apex を連携していません。")
+        await EconomyDB.log_admin(guild.id, admin.id, target.id, "Apex", f"Apex の連携を解除{VIA}")
+        return ok(message=f"{target.display_name} の Apex の連携を解除しました。")
 
     async def member_card(self, request):
         guild, _ = self.member_of(request)

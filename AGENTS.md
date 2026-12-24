@@ -87,6 +87,7 @@ Discord サーバー ─┬─ BOT「VCT FAN JP」（このリポジトリ。Pyt
 | `community_sync.py` | サイトへコミュニティの集計を送る |
 | `valo.py` `newvalo.py` `vc_recruitment.py` など | VALORANT 戦績・募集・VC 関連 |
 | `apex.py` | Apex のマップローテーション（`/map` など。環境変数 `APEX_API_KEY` が必要） |
+| `apex_link.py` | Apex のアカウント連携・ランクロールの自動付与・サーバー内ランキング・オンライン状況（`/apex`、Apex 連携パネル）。データと API は `economy/apex_link.py`。`APEX_API_KEY` を使う。API の回数制限があるので、情報は少しずつ順番に取り直す |
 | `antispam.py` | 荒らし対策（連投・NGワード・招待リンク・レイドなど）。設定はダッシュボードの「荒らし対策」タブだけ（コマンドは無い） |
 
 ---
