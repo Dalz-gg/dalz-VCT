@@ -248,3 +248,49 @@ def test_dashboard_unlink(tmp_path):
         assert logs[0]["action"] == "Apex"
 
     tf.run(tmp_path, body)
+
+
+# ---------- 名前検索が混んでいるとき（"low priority search service"） ----------
+BUSY = {"Error": "Player not found. Alternatively, we may have encountered an issue while connecting to low priority search service."}
+
+
+def test_search_busy_retry_and_fallback(monkeypatch):
+    monkeypatch.setattr(AX, "MIN_INTERVAL", 0)
+    monkeypatch.setattr(AX, "SEARCH_WAITS", (0, 0, 0))
+    calls = []
+
+    async def bridge(request):
+        q = dict(request.query)
+        calls.append(("bridge", q.get("player") or q.get("uid")))
+        if q.get("uid"):
+            return web.json_response(raw_player(name="FoundByUid", uid=int(q["uid"])))
+        name = q["player"]
+        if name == "flaky" and sum(1 for c in calls if c == ("bridge", "flaky")) >= 3:
+            return web.json_response(raw_player(name="flaky"))  # 3 回目で見つかる
+        return web.json_response(BUSY, status=404)
+
+    async def nametouid(request):
+        name = request.query["player"]
+        calls.append(("nametouid", name))
+        if name == "viaUid":
+            return web.json_response({"name": "viaUid", "uid": "1007777777"})
+        return web.json_response({"Error": "Player not found"}, status=404)
+
+    async def main():
+        app = web.Application()
+        app.router.add_get("/bridge", bridge)
+        app.router.add_get("/nametouid", nametouid)
+        async with TestServer(app) as server:
+            monkeypatch.setattr(AX, "BRIDGE_URL", str(server.make_url("/bridge")))
+            monkeypatch.setattr(AX, "NAMETOUID_URL", str(server.make_url("/nametouid")))
+            api = AX.ApexAPI(key="dummy-key")
+            assert (await api.player("flaky", "PC"))["name"] == "flaky"  # やり直して見つかる
+            assert (await api.player("viaUid", "PC"))["name"] == "FoundByUid"  # 名前 → 番号で見つかる
+            assert ("nametouid", "viaUid") in calls and ("bridge", "1007777777") in calls
+            with pytest.raises(AX.ApexError) as err:
+                await api.player("never", "PC")
+            assert err.value.code == "search_busy" and "UID" in err.value.message
+            assert calls.count(("bridge", "never")) == 3
+            await api.close()
+
+    asyncio.run(main())
