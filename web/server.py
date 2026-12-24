@@ -209,6 +209,7 @@ class Dashboard:
             web.post("/api/guilds/{gid}/discord/image", self.set_discord_image),
         ])
         app.router.add_static("/static/", STATIC_DIR)
+        app.on_response_prepare.append(self._static_cache)
         # ファンサイト用のメンバーAPI（認証は SITE_API_SECRET。web/site_api.py）
         self.site = SiteAPI(bot)
         app.add_subapp(SITE_PREFIX, self.site.app)
@@ -217,6 +218,13 @@ class Dashboard:
         app.add_subapp(MY_PREFIX, self.my.app)
         self.card_cache = {}
         self.app = app
+
+    @staticmethod
+    async def _static_cache(request, response):
+        """画面の部品（/static/ の JS・CSS など）は、毎回ブラウザに新しいか確かめさせる。
+        BOT を Restart して画面を新しくしたのに、古い部品が使われ続けないようにする（変わっていなければ 304 で軽い）"""
+        if request.path.startswith("/static/"):
+            response.headers["Cache-Control"] = "no-cache"
 
     # ==========================================
     # 起動・停止
