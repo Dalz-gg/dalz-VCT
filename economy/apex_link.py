@@ -20,6 +20,8 @@ import aiohttp
 from economy.db import EconomyDB, _now
 
 BRIDGE_URL = "https://api.apexlegendsstatus.com/bridge"
+NAMETOUID_URL = "https://api.apexlegendsstatus.com/nametouid"
+SEARCH_WAITS = (3, 6, 0)    # 名前検索が混んでいたとき、やり直すまでの待ち時間（秒）。最後の 0 は「待たずに次へ」
 MIN_INTERVAL = 2.0          # API を呼ぶ間隔（秒）
 DEFAULT_COOLDOWN = 120      # 429 のとき、これだけ呼ばない（秒）
 REFRESH_ONLINE = 10 * 60    # 前回オンラインだった人は 10 分で取り直す
@@ -35,6 +37,10 @@ DIVISION_RANKS = {"Rookie", "Bronze", "Silver", "Gold", "Platinum", "Diamond"}  
 NOT_FOUND = ("プレイヤーが見つかりません。機種と名前を確かめてください。"
              "PC は Steam の名前ではなく EA アカウントの名前です。名前で見つからないときは、"
              "apexlegendsstatus.com で自分を検索して出てくる番号（UID）を入れても連携できます。")
+
+
+SEARCH_BUSY = ("Apex 側の名前検索が混んでいて、見つけられませんでした（名前の間違いではないかもしれません）。"
+               "少し時間をおいてもう一度試すか、apexlegendsstatus.com で自分を検索して出てくる番号（UID）を入れてください。")
 
 
 def is_uid(text: str) -> bool:
@@ -171,22 +177,71 @@ class ApexAPI:
             await self.session.close()
 
     async def player(self, name: str, platform: str) -> dict:
-        """プレイヤーの情報（parse_player の形）。name が数字だけなら UID で探す。だめなら ApexError"""
+        """プレイヤーの情報（parse_player の形）。name が数字だけなら UID で探す。だめなら ApexError
+
+        名前で探すときは、API の「名前検索」が混んでいて失敗することがある（"low priority search service"）。
+        そのときは間を空けて数回やり直し、それでもだめなら名前 → 番号（nametouid）で探してから番号で取る。"""
         if not self.enabled:
             raise ApexError("disabled", "Apex の API キー（環境変数 APEX_API_KEY）が設定されていません。運営に伝えてください。")
         if platform not in PLATFORMS:
             raise ApexError("bad_platform", "機種を選んでください。")
+        if is_uid(name):
+            return await self._bridge(platform, uid=name)
+        for wait in SEARCH_WAITS:
+            try:
+                return await self._bridge(platform, player=name)
+            except ApexError as err:
+                if err.code != "search_busy":
+                    raise
+            await asyncio.sleep(wait)
+        uid = await self._name_to_uid(name, platform)
+        if uid:
+            return await self._bridge(platform, uid=uid)
+        raise ApexError("search_busy", SEARCH_BUSY)
+
+    async def _bridge(self, platform: str, **who) -> dict:
+        status, text, raw = await self._get(BRIDGE_URL, platform, who)
+        if "low priority search" in text.lower():
+            raise ApexError("search_busy", SEARCH_BUSY)
+        if raw is None:  # キーの間違いなどは、JSON ではなく「Error: ...」の文字で返ってくる
+            low = text.lower()
+            if "api key" in low or "auth" in low:
+                raise ApexError("bad_key", "Apex の API キーが使えません。運営に伝えてください。")
+            if "not found" in low or status == 404:
+                raise ApexError("not_found", NOT_FOUND)
+            raise ApexError("api_error", "Apex の情報を取れませんでした。少し時間をおいて試してください。")
+        if status == 404:
+            raise ApexError("not_found", NOT_FOUND)
+        if status != 200 and not raw.get("global"):
+            raise ApexError("api_error", "Apex の情報を取れませんでした。少し時間をおいて試してください。")
+        return parse_player(raw)
+
+    async def _name_to_uid(self, name: str, platform: str) -> str | None:
+        """名前 → Apex の番号（見つからなければ None）"""
+        try:
+            _, _, raw = await self._get(NAMETOUID_URL, platform, {"player": name})
+        except ApexError as err:
+            if err.code in ("rate_limited", "bad_key"):
+                raise
+            return None
+        if isinstance(raw, dict) and not raw.get("Error"):
+            uid = raw.get("uid") or (raw.get("result") if isinstance(raw.get("result"), (str, int)) else None)
+            if uid and is_uid(str(uid)):
+                return str(uid)
+        return None
+
+    async def _get(self, url: str, platform: str, who: dict) -> tuple[int, str, dict | None]:
+        """API を 1 回呼ぶ（間隔を空ける・429 のあとは待つ）。(状態コード, 本文, JSON) を返す"""
         async with self._lock:
             now = time.monotonic()
             if now < self._retry_after:
                 raise ApexError("rate_limited", f"Apex の情報を取りすぎたため、少し待っています（あと約{int(self._retry_after - now) + 1}秒）。")
             await asyncio.sleep(max(0.0, self._last + MIN_INTERVAL - now))
             if self.session is None or self.session.closed:
-                self.session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15),
+                self.session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20),
                                                      headers={"User-Agent": "DalzBot/1.0"})
             try:
-                query = {"auth": self.key, "platform": platform, ("uid" if is_uid(name) else "player"): name}
-                async with self.session.get(BRIDGE_URL, params=query) as resp:
+                async with self.session.get(url, params={"auth": self.key, "platform": platform, **who}) as resp:
                     self._last = time.monotonic()
                     if resp.status == 429:
                         try:
@@ -198,28 +253,18 @@ class ApexAPI:
                     if resp.status in (401, 403):
                         raise ApexError("bad_key", "Apex の API キーが使えません。運営に伝えてください。")
                     text = await resp.text()
-                    if resp.status != 200 or not text.lstrip().startswith("{") or '"Error"' in text[:300]:
-                        # 原因を調べられるよう、API の返事をログに残す（キーは残さない）
-                        print(f"[ApexLink] bridge {resp.status} platform={platform} "
-                              f"{'uid' if is_uid(name) else 'player'}={name!r} body={text[:200]!r}")
-                    try:
-                        raw = json.loads(text)
-                    except ValueError:
-                        raw = None
-                    if raw is None:  # キーの間違いなどは、JSON ではなく「Error: ...」の文字で返ってくる
-                        low = text.lower()
-                        if "api key" in low or "auth" in low:
-                            raise ApexError("bad_key", "Apex の API キーが使えません。運営に伝えてください。")
-                        if "not found" in low:
-                            raise ApexError("not_found", NOT_FOUND)
-                    if resp.status == 404 or (resp.status != 200 and not isinstance(raw, dict)):
-                        raise ApexError("not_found" if resp.status == 404 else "api_error",
-                                        NOT_FOUND if resp.status == 404
-                                        else "Apex の情報を取れませんでした。少し時間をおいて試してください。")
             except (aiohttp.ClientError, asyncio.TimeoutError):
                 self._last = time.monotonic()
                 raise ApexError("network", "Apex の情報を取れませんでした。少し時間をおいて試してください。")
-        return parse_player(raw)
+        if resp.status != 200 or not text.lstrip().startswith("{") or '"Error"' in text[:300]:
+            # 原因を調べられるよう、API の返事をログに残す（キーは残さない）
+            where = url.rsplit("/", 1)[-1]
+            print(f"[ApexLink] {where} {resp.status} platform={platform} {who} body={text[:200]!r}")
+        try:
+            raw = json.loads(text)
+        except ValueError:
+            raw = None
+        return resp.status, text, raw if isinstance(raw, dict) else None
 
 
 # ==========================================
