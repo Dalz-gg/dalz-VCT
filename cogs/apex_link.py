@@ -23,6 +23,10 @@ MANUAL_REFRESH_COOLDOWN = 60
 MANUAL_REFRESH_MAX = 5
 RANKING_SIZE = 15
 STATUS_DOT = {"playing": "🟢", "lobby": "🟡", "offline": "⚫"}
+PENDING_TEXT = ("🕒 **{name}** で受け付けました。\n"
+                "いま Apex 側の名前検索が混んでいて、すぐには見つけられませんでした。"
+                f"BOT が数分おきに自動で探し直し、見つかったら **DM でお知らせ** して、ランクロールも自動で付けます（最大{AX.PENDING_DAYS}日）。\n"
+                "-# このまま待つだけで大丈夫です。名前を間違えていたときは、もう一度「連携・変更」から入れ直してください。")
 
 
 def stats_embed(member: discord.abc.User, link: dict, now: float) -> discord.Embed:
@@ -108,6 +112,8 @@ class NameModal(discord.ui.Modal, title="Apex のプレイヤー名"):
             link = await self.cog.link(interaction.user, self.name.value.strip(), self.platform)
         except AX.ApexError as err:
             return await interaction.followup.send(f"{e('cross')}{err.message}", ephemeral=True)
+        if AX.is_pending(link):
+            return await interaction.followup.send(PENDING_TEXT.format(name=link["player"]), ephemeral=True)
         await interaction.followup.send(f"{e('check')}Apex アカウントを連携しました！", embed=stats_embed(interaction.user, link, time.time()), ephemeral=True)
 
 
@@ -212,7 +218,14 @@ class ApexLinkCog(commands.Cog):
 
     # ------------------------------------------------------------ 連携・ロール（ダッシュボードからも使う）
     async def link(self, user, player: str, platform: str) -> dict:
-        data = await self.api.player(player, platform)
+        """連携する。名前検索が混んでいて見つからなければ「確認中」で受け付ける（BOT があとで自動で探し直す）"""
+        try:
+            data = await self.api.player(player, platform)
+        except AX.ApexError as err:
+            if err.code != "search_busy":
+                raise
+            await AX.save_pending(user.id, player, platform, time.time())
+            return await AX.get_link(user.id)
         now = time.time()
         await AX.save_link(user.id, data.get("name") or player, platform, data, now)
         await self.sync_roles(user.id, data)
@@ -249,10 +262,12 @@ class ApexLinkCog(commands.Cog):
 
     async def guild_rows(self, guild: discord.Guild) -> list[dict]:
         rows = await AX.links_for(m.id for m in guild.members if not m.bot)
-        return [r for r in rows if r.get("data")]
+        return [r for r in rows if AX.is_linked(r)]
 
     async def refresh_one(self, row: dict) -> bool:
         now = time.time()
+        if AX.is_pending(row):
+            return await self.retry_pending(row, now)
         try:
             data = await self.api.player(row.get("uid") or row["player"], row["platform"])  # 番号があれば番号で（名前が変わっても追える）
         except AX.ApexError as err:
@@ -263,6 +278,39 @@ class ApexLinkCog(commands.Cog):
         await AX.update_data(row["user_id"], data, now)
         await self.sync_roles(row["user_id"], data)
         return True
+
+    async def retry_pending(self, row: dict, now: float) -> bool:
+        """「確認中」の人を探し直す。見つかったら連携してロールを付け、DM で知らせる"""
+        since = row["data"].get("since", now)
+        if now - since > AX.PENDING_DAYS * 86400:
+            await AX.delete_link(row["user_id"])
+            await self.dm(row["user_id"], f"Apex の連携（{row['player']}）は、{AX.PENDING_DAYS}日探しても見つかりませんでした。"
+                                          "名前（PC は EA アカウントの名前）を確かめて、もう一度「連携・変更」から入れ直してください。")
+            return False
+        try:
+            data = await self.api.player(row["player"], row["platform"])
+        except AX.ApexError as err:
+            if err.code in ("rate_limited", "disabled", "bad_key", "network"):
+                raise
+            await AX.touch(row["user_id"], now)  # まだ見つからない: 数分後にまた探す
+            return False
+        try:
+            await AX.update_data(row["user_id"], data, now)
+        except AX.ApexError as err:  # ほかの人が同じアカウントを連携していた
+            await AX.delete_link(row["user_id"])
+            await self.dm(row["user_id"], f"Apex の連携（{row['player']}）ができませんでした: {err.message}")
+            return False
+        await self.sync_roles(row["user_id"], data)
+        await self.dm(row["user_id"], f"✅ Apex の連携ができました！ **{data.get('name') or row['player']}**（{AX.rank_label(data)}）\n"
+                                      "ランクロールが付き、サーバー内ランキングとオンライン状況に載ります。")
+        return True
+
+    async def dm(self, user_id, text: str):
+        try:
+            user = self.bot.get_user(int(user_id)) or await self.bot.fetch_user(int(user_id))
+            await user.send(text)
+        except (discord.HTTPException, AttributeError):
+            pass  # DM を受け取らない設定の人もいる
 
     async def refresh_guild(self, guild: discord.Guild) -> str:
         """「更新」ボタン: このサーバーの古い情報を、少しだけ取り直す"""
@@ -310,19 +358,27 @@ class ApexLinkCog(commands.Cog):
         if member.bot or not await features.is_on(member.guild.id, "apex"):
             return
         link = await AX.get_link(member.id)
-        if link and link.get("data"):
+        if AX.is_linked(link):
             await self.apply_rank_role(member.guild, member, link["data"])
 
     # ------------------------------------------------------------ 画面
     async def open_link(self, interaction: discord.Interaction):
         current = await AX.get_link(interaction.user.id)
+        if AX.is_pending(current):
+            text = (f"🕒 **{current['player']}**（{AX.PLATFORMS.get(current['platform'], current['platform'])}）で確認中です。"
+                    "BOT が自動で探し直しています。入れ直す場合は機種を選んでください。")
+            return await interaction.response.send_message(text, view=LinkStartView(self, current), ephemeral=True)
         text = (f"{e('link')}いまの連携: **{current['player']}**（{AX.PLATFORMS.get(current['platform'], current['platform'])}）\n変える場合は機種を選んでください。"
                 if current else f"{e('link')}Apex の **機種** を選んでください。次にプレイヤー名を入れます。")
         await interaction.response.send_message(text, view=LinkStartView(self, current), ephemeral=True)
 
     async def send_stats(self, interaction: discord.Interaction, member, ephemeral: bool):
         link = await AX.get_link(member.id)
-        if not link or not link.get("data"):
+        if AX.is_pending(link):
+            who = "あなた" if member.id == interaction.user.id else f"{member.display_name} さん"
+            return await interaction.response.send_message(
+                f"🕒 {who}の Apex の連携（{link['player']}）は確認中です。BOT が自動で探し直しています。", ephemeral=True)
+        if not AX.is_linked(link):
             who = "あなたは" if member.id == interaction.user.id else f"{member.display_name} さんは"
             return await interaction.response.send_message(
                 f"{e('alert')}{who}まだ Apex を連携していません。Apex 連携パネルの「連携・変更」か `/apex link` から登録できます。", ephemeral=True)

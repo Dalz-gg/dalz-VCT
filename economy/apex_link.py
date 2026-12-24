@@ -21,6 +21,9 @@ from economy.db import EconomyDB, _now
 
 BRIDGE_URL = "https://api.apexlegendsstatus.com/bridge"
 NAMETOUID_URL = "https://api.apexlegendsstatus.com/nametouid"
+ORIGIN_URL = "https://api.apexlegendsstatus.com/origin"   # EA アカウント名 → 番号（PC）
+PENDING_RETRY = 5 * 60      # 「確認中」の人は 5 分ごとに探し直す
+PENDING_DAYS = 3            # これだけ探して見つからなければ、確認中をやめる
 SEARCH_WAITS = (3, 6, 0)    # 名前検索が混んでいたとき、やり直すまでの待ち時間（秒）。最後の 0 は「待たずに次へ」
 MIN_INTERVAL = 2.0          # API を呼ぶ間隔（秒）
 DEFAULT_COOLDOWN = 120      # 429 のとき、これだけ呼ばない（秒）
@@ -150,10 +153,22 @@ def sort_ranking(rows: list[dict], by: str) -> list[dict]:
     return sorted(rows, key=key, reverse=True)
 
 
+def is_pending(row: dict | None) -> bool:
+    """連携を受け付けたが、まだ Apex 側で見つかっていない（BOT が自動で探し直している）"""
+    return bool(row and (row.get("data") or {}).get("pending"))
+
+
+def is_linked(row: dict | None) -> bool:
+    return bool(row and row.get("data") and not is_pending(row))
+
+
 def needs_refresh(row: dict, now: float) -> bool:
     if not row.get("fetched_at"):
         return True
-    limit = REFRESH_ONLINE if (row.get("data") or {}).get("online") else REFRESH_OFFLINE
+    if is_pending(row):
+        limit = PENDING_RETRY
+    else:
+        limit = REFRESH_ONLINE if (row.get("data") or {}).get("online") else REFRESH_OFFLINE
     return now - row["fetched_at"] >= limit
 
 
@@ -195,9 +210,35 @@ class ApexAPI:
                     raise
             await asyncio.sleep(wait)
         uid = await self._name_to_uid(name, platform)
+        if not uid and platform == "PC":
+            uid = await self._origin_uid(name)
         if uid:
             return await self._bridge(platform, uid=uid)
         raise ApexError("search_busy", SEARCH_BUSY)
+
+    async def _origin_uid(self, name: str) -> str | None:
+        """EA アカウント名 → 番号（PC だけ。名前検索とは別の窓口）"""
+        try:
+            _, text, raw = await self._get(ORIGIN_URL, "PC", {"player": name, "showAllHits": "1"})
+        except ApexError as err:
+            if err.code in ("rate_limited", "bad_key"):
+                raise
+            return None
+        hits = []
+        try:
+            parsed = json.loads(text)
+        except ValueError:
+            parsed = None
+        if isinstance(parsed, list):
+            hits = [h for h in parsed if isinstance(h, dict)]
+        elif isinstance(raw, dict) and not raw.get("Error"):
+            hits = [raw]
+        exact = [h for h in hits if str(h.get("name", "")).casefold() == name.casefold()]
+        for h in exact or hits[:1]:
+            uid = str(h.get("uid") or "")
+            if is_uid(uid):
+                return uid
+        return None
 
     async def _bridge(self, platform: str, **who) -> dict:
         status, text, raw = await self._get(BRIDGE_URL, platform, who)
@@ -332,10 +373,30 @@ async def save_link(user_id, player: str, platform: str, data: dict, now: float)
 
 
 async def update_data(user_id, data: dict, now: float):
+    """取り直した情報を保存する（番号も入れる。同じ番号をほかの人が連携していたら ApexError）"""
     db = await EconomyDB._connect()
     try:
-        await db.execute("UPDATE apex_links SET data = ?, fetched_at = ? WHERE user_id = ?",
-                         (json.dumps(data, ensure_ascii=False), now, str(user_id)))
+        if data.get("uid"):
+            async with db.execute("SELECT user_id FROM apex_links WHERE uid = ? AND user_id != ?", (data["uid"], str(user_id))) as cur:
+                if await cur.fetchone():
+                    raise ApexError("taken", "この Apex アカウントは、ほかのメンバーが連携しています。心当たりが無いときは運営に伝えてください。")
+        await db.execute("UPDATE apex_links SET data = ?, fetched_at = ?, uid = COALESCE(?, uid), "
+                         "player = COALESCE(NULLIF(?, ''), player) WHERE user_id = ?",
+                         (json.dumps(data, ensure_ascii=False), now, data.get("uid"), data.get("name") or "", str(user_id)))
+        await db.commit()
+    finally:
+        await db.close()
+
+
+async def save_pending(user_id, player: str, platform: str, now: float):
+    """名前検索が混んでいて見つからなかったとき: 「確認中」として受け付ける（BOT が自動で探し直す）"""
+    db = await EconomyDB._connect()
+    try:
+        await db.execute(
+            "INSERT INTO apex_links (user_id, player, platform, uid, data, fetched_at, linked_at) VALUES (?, ?, ?, NULL, ?, ?, ?) "
+            "ON CONFLICT(user_id) DO UPDATE SET player = excluded.player, platform = excluded.platform, uid = NULL, "
+            "data = excluded.data, fetched_at = excluded.fetched_at, linked_at = excluded.linked_at",
+            (str(user_id), player, platform, json.dumps({"pending": True, "since": now}), now, _now().isoformat()))
         await db.commit()
     finally:
         await db.close()
