@@ -103,6 +103,10 @@ def test_api_client(tmp_path, monkeypatch):
             return web.json_response({"Error": "rate"}, status=429, headers={"Retry-After": "30"})
         if player == "nobody":
             return web.json_response({"Error": "Player not found"})
+        if request.query.get("uid"):
+            return web.json_response(raw_player(name="ByUid", uid=int(request.query["uid"])))
+        if player == "missing404":
+            return web.json_response({"Error": "Player not found"}, status=404)
         if request.query.get("auth") == "wrong":
             return web.Response(text='Error: Please provide an API Key use "auth" GET parameter')
         return web.json_response(raw_player(name=player))
@@ -117,7 +121,12 @@ def test_api_client(tmp_path, monkeypatch):
             assert d["name"] == "Someone" and calls[-1] == {"auth": "dummy-key", "player": "Someone", "platform": "PC"}
             with pytest.raises(AX.ApexError) as err:
                 await api.player("nobody", "PC")
-            assert err.value.code == "not_found"
+            assert err.value.code == "not_found" and "EA アカウント" in err.value.message
+            with pytest.raises(AX.ApexError) as err:
+                await api.player("missing404", "PC")
+            assert err.value.code == "not_found" and "UID" in err.value.message
+            d = await api.player("1009876543", "PC")  # 数字だけなら番号（UID）で探す
+            assert d["name"] == "ByUid" and calls[-1] == {"auth": "dummy-key", "uid": "1009876543", "platform": "PC"}
             with pytest.raises(AX.ApexError) as err:
                 await api.player("Someone", "N64")
             assert err.value.code == "bad_platform"

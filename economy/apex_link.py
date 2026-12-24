@@ -32,6 +32,16 @@ RANK_JA = {"Rookie": "ルーキー", "Bronze": "ブロンズ", "Silver": "シル
 DIVISION_RANKS = {"Rookie", "Bronze", "Silver", "Gold", "Platinum", "Diamond"}  # 4〜1 の段階があるランク
 
 
+NOT_FOUND = ("プレイヤーが見つかりません。機種と名前を確かめてください。"
+             "PC は Steam の名前ではなく EA アカウントの名前です。名前で見つからないときは、"
+             "apexlegendsstatus.com で自分を検索して出てくる番号（UID）を入れても連携できます。")
+
+
+def is_uid(text: str) -> bool:
+    """数字だけ（6 桁以上）なら、名前ではなく Apex の番号（UID）として探す"""
+    return text.isdigit() and len(text) >= 6
+
+
 class ApexError(Exception):
     """画面にそのまま出せる理由（code, message）"""
 
@@ -50,11 +60,11 @@ def parse_player(raw: dict) -> dict:
     if raw.get("Error"):
         text = str(raw["Error"]).lower()
         if "not found" in text or "never played" in text or "unknown" in text:
-            raise ApexError("not_found", "プレイヤーが見つかりません。名前と機種を確かめてください（PC は EA アカウントの名前です）。")
+            raise ApexError("not_found", NOT_FOUND)
         raise ApexError("api_error", "Apex の情報を取れませんでした。少し時間をおいて試してください。")
     g = raw.get("global") or {}
     if not g.get("name") and not g.get("uid"):
-        raise ApexError("not_found", "プレイヤーが見つかりません。名前と機種を確かめてください（PC は EA アカウントの名前です）。")
+        raise ApexError("not_found", NOT_FOUND)
     rank = g.get("rank") or {}
     rt = raw.get("realtime") or {}
     selected = (raw.get("legends") or {}).get("selected") or {}
@@ -161,7 +171,7 @@ class ApexAPI:
             await self.session.close()
 
     async def player(self, name: str, platform: str) -> dict:
-        """プレイヤーの情報（parse_player の形）。だめなら ApexError"""
+        """プレイヤーの情報（parse_player の形）。name が数字だけなら UID で探す。だめなら ApexError"""
         if not self.enabled:
             raise ApexError("disabled", "Apex の API キー（環境変数 APEX_API_KEY）が設定されていません。運営に伝えてください。")
         if platform not in PLATFORMS:
@@ -175,7 +185,8 @@ class ApexAPI:
                 self.session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15),
                                                      headers={"User-Agent": "DalzBot/1.0"})
             try:
-                async with self.session.get(BRIDGE_URL, params={"auth": self.key, "player": name, "platform": platform}) as resp:
+                query = {"auth": self.key, "platform": platform, ("uid" if is_uid(name) else "player"): name}
+                async with self.session.get(BRIDGE_URL, params=query) as resp:
                     self._last = time.monotonic()
                     if resp.status == 429:
                         try:
@@ -187,6 +198,10 @@ class ApexAPI:
                     if resp.status in (401, 403):
                         raise ApexError("bad_key", "Apex の API キーが使えません。運営に伝えてください。")
                     text = await resp.text()
+                    if resp.status != 200 or not text.lstrip().startswith("{") or '"Error"' in text[:300]:
+                        # 原因を調べられるよう、API の返事をログに残す（キーは残さない）
+                        print(f"[ApexLink] bridge {resp.status} platform={platform} "
+                              f"{'uid' if is_uid(name) else 'player'}={name!r} body={text[:200]!r}")
                     try:
                         raw = json.loads(text)
                     except ValueError:
@@ -196,10 +211,10 @@ class ApexAPI:
                         if "api key" in low or "auth" in low:
                             raise ApexError("bad_key", "Apex の API キーが使えません。運営に伝えてください。")
                         if "not found" in low:
-                            raise ApexError("not_found", "プレイヤーが見つかりません。名前と機種を確かめてください（PC は EA アカウントの名前です）。")
+                            raise ApexError("not_found", NOT_FOUND)
                     if resp.status == 404 or (resp.status != 200 and not isinstance(raw, dict)):
                         raise ApexError("not_found" if resp.status == 404 else "api_error",
-                                        "プレイヤーが見つかりません。名前と機種を確かめてください。" if resp.status == 404
+                                        NOT_FOUND if resp.status == 404
                                         else "Apex の情報を取れませんでした。少し時間をおいて試してください。")
             except (aiohttp.ClientError, asyncio.TimeoutError):
                 self._last = time.monotonic()
