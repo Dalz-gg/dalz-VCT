@@ -82,7 +82,8 @@ def panel_embed() -> discord.Embed:
         "Apex のアカウントを連携すると、**ランクロール** が自動で付き、**サーバー内ランキング** と **オンライン状況** に載ります。\n\n"
         "### 連携のしかた\n"
         "1. 「連携・変更」を押して、機種を選ぶ\n"
-        "2. Apex のプレイヤー名を入れる（PC は EA アカウントの名前）\n\n"
+        "2. Apex のプレイヤー名を入れる（PC は Steam ではなく **EA アカウントの名前**）\n"
+        "-# 名前で見つからないときは、apexlegendsstatus.com で自分を検索して出てくる番号（UID）を入れても連携できます\n\n"
         f"-# 対応機種: {platforms}\n"
         "-# ランク・レベル・オンライン状況は、少しずつ自動で更新されます"
     ), color=COLOR)
@@ -92,7 +93,8 @@ def panel_embed() -> discord.Embed:
 # 連携の入力（機種を選ぶ → 名前を入れる）
 # ==========================================
 class NameModal(discord.ui.Modal, title="Apex のプレイヤー名"):
-    name = discord.ui.TextInput(label="プレイヤー名（PC は EA アカウントの名前）", max_length=40, min_length=1)
+    name = discord.ui.TextInput(label="プレイヤー名 または UID（数字）", max_length=40, min_length=1,
+                                placeholder="PC は EA アカウントの名前（Steam の名前ではない）")
 
     def __init__(self, cog: "ApexLinkCog", platform: str, current: str | None):
         super().__init__()
@@ -252,7 +254,7 @@ class ApexLinkCog(commands.Cog):
     async def refresh_one(self, row: dict) -> bool:
         now = time.time()
         try:
-            data = await self.api.player(row["player"], row["platform"])
+            data = await self.api.player(row.get("uid") or row["player"], row["platform"])  # 番号があれば番号で（名前が変わっても追える）
         except AX.ApexError as err:
             if err.code in ("rate_limited", "disabled", "bad_key", "network"):
                 raise
