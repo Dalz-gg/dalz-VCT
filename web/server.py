@@ -1426,6 +1426,10 @@ class Dashboard:
         if not link:
             return None
         d = link["data"]
+        if AX.is_pending(link):
+            return {"player": link["player"], "platform": AX.PLATFORMS.get(link["platform"], link["platform"]),
+                    "rank": "確認中（BOT が自動で探し直しています）", "rp": 0, "level": 0, "status": "—",
+                    "updated": AX.ago(link.get("fetched_at"), time.time())}
         return {"player": link["player"], "platform": AX.PLATFORMS.get(link["platform"], link["platform"]),
                 "rank": AX.rank_label(d), "rp": d.get("rank_score", 0), "level": d.get("level", 0),
                 "status": AX.STATUS_JA[AX.status(d)], "updated": AX.ago(link.get("fetched_at"), time.time())}

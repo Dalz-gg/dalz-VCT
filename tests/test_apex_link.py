@@ -294,3 +294,90 @@ def test_search_busy_retry_and_fallback(monkeypatch):
             await api.close()
 
     asyncio.run(main())
+
+
+# ---------- EA の窓口（origin）・「確認中」で受け付けて、あとで自動で連携する ----------
+def test_origin_fallback_and_pending_flow(tmp_path, monkeypatch):
+    from cogs import apex_link as cog_mod
+
+    setup_db(tmp_path)
+    monkeypatch.setattr(AX, "MIN_INTERVAL", 0)
+    monkeypatch.setattr(AX, "SEARCH_WAITS", (0, 0, 0))
+    state = {"busy": True}
+
+    async def bridge(request):
+        q = dict(request.query)
+        if q.get("uid"):
+            return web.json_response(raw_player(name="EaName", uid=int(q["uid"]), rank="Platinum"))
+        if q["player"] == "pendingUser" and not state["busy"]:
+            return web.json_response(raw_player(name="pendingUser", uid=1005555555, rank="Diamond"))
+        return web.json_response(BUSY, status=404)
+
+    async def nametouid(request):
+        return web.json_response({"Error": "Player not found"}, status=404)
+
+    async def origin(request):
+        if request.query["player"] == "EaName":
+            return web.json_response([{"name": "eaname_other", "uid": "1001111111"}, {"name": "EaName", "uid": "1002222222"}])
+        return web.json_response({"Error": "Player not found"})
+
+    roles = {name: FakeRole(520000 + i, name) for i, name in enumerate(AX.RANK_ORDER)}
+    member = FakeMember(U1)
+    guild = FakeGuild(list(roles.values()), [member])
+    sent = []
+
+    class Bot:
+        guilds = [guild]
+
+        def get_user(self, uid):
+            return types.SimpleNamespace(send=lambda text: _record(text))
+
+    async def _record(text):
+        sent.append(text)
+
+    async def main():
+        for name, key in settings.APEX_RANK_KEYS.items():
+            await settings.set_id(GID, key, roles[name].id)
+        app = web.Application()
+        app.router.add_get("/bridge", bridge)
+        app.router.add_get("/nametouid", nametouid)
+        app.router.add_get("/origin", origin)
+        async with TestServer(app) as server:
+            monkeypatch.setattr(AX, "BRIDGE_URL", str(server.make_url("/bridge")))
+            monkeypatch.setattr(AX, "NAMETOUID_URL", str(server.make_url("/nametouid")))
+            monkeypatch.setattr(AX, "ORIGIN_URL", str(server.make_url("/origin")))
+            cog = cog_mod.ApexLinkCog(Bot())
+            cog.api = AX.ApexAPI(key="dummy-key")
+
+            # EA の窓口で番号が見つかる（名前がぴったり合うほうを選ぶ）
+            link = await cog.link(member, "EaName", "PC")
+            assert AX.is_linked(link) and link["uid"] == "1002222222" and roles["Platinum"] in member.roles
+            await cog.unlink(member)
+
+            # どこでも見つからない → 確認中で受け付ける（ロールはまだ付かない・ランキングにも出ない）
+            link = await cog.link(member, "pendingUser", "PC")
+            assert AX.is_pending(link) and not AX.is_linked(link) and not member.roles
+            assert await cog.guild_rows(guild) == []
+            assert AX.needs_refresh(link, link["fetched_at"] + AX.PENDING_RETRY)
+
+            # まだ混んでいる → 確認中のまま
+            assert not await cog.refresh_one(await AX.get_link(U1))
+            assert AX.is_pending(await AX.get_link(U1)) and not sent
+
+            # 空いた → 自動で連携・ロール・DM
+            state["busy"] = False
+            assert await cog.refresh_one(await AX.get_link(U1))
+            link = await AX.get_link(U1)
+            assert AX.is_linked(link) and link["uid"] == "1005555555" and roles["Diamond"] in member.roles
+            assert sent and "連携ができました" in sent[-1]
+
+            # 3 日たっても見つからなければ、確認中をやめて DM で知らせる
+            state["busy"] = True
+            await AX.save_pending(U1, "pendingUser", "PC", 0.0)
+            row = await AX.get_link(U1)
+            row["data"]["since"] = 0.0
+            assert not await cog.retry_pending(row, AX.PENDING_DAYS * 86400 + 10)
+            assert await AX.get_link(U1) is None and "見つかりませんでした" in sent[-1]
+            await cog.api.close()
+
+    asyncio.run(main())
