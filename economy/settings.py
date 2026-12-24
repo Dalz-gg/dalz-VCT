@@ -55,6 +55,15 @@ SETTINGS: dict[str, Setting] = {
     "rank_ascendant": Setting("ランクロール: アセンダント", "role", 1531824725876146189),
     "rank_immortal": Setting("ランクロール: イモータル", "role", 1531824725876146188),
     "rank_radiant": Setting("ランクロール: レディアント", "role", 1531824725876146187),
+    # Apex Legends のランクロール（アカウント連携した人に自動で付ける。cogs/apex_link.py）
+    "apex_rank_rookie": Setting("Apexランクロール: ルーキー", "role"),
+    "apex_rank_bronze": Setting("Apexランクロール: ブロンズ", "role"),
+    "apex_rank_silver": Setting("Apexランクロール: シルバー", "role"),
+    "apex_rank_gold": Setting("Apexランクロール: ゴールド", "role"),
+    "apex_rank_platinum": Setting("Apexランクロール: プラチナ", "role"),
+    "apex_rank_diamond": Setting("Apexランクロール: ダイヤモンド", "role"),
+    "apex_rank_master": Setting("Apexランクロール: マスター", "role"),
+    "apex_rank_predator": Setting("Apexランクロール: プレデター", "role"),
     # --- 担当者 ---
     "ticket_owner": Setting("チケット（問い合わせ）の担当者", "user", 1220256562371756042),
 }
@@ -66,12 +75,20 @@ RANK_KEYS = {
     "Immortal": "rank_immortal", "Radiant": "rank_radiant",
 }
 
+# Apex Legends のランク名（API の rankName）→ 設定キー
+APEX_RANK_KEYS = {
+    "Rookie": "apex_rank_rookie", "Bronze": "apex_rank_bronze", "Silver": "apex_rank_silver", "Gold": "apex_rank_gold",
+    "Platinum": "apex_rank_platinum", "Diamond": "apex_rank_diamond", "Master": "apex_rank_master",
+    "Apex Predator": "apex_rank_predator",
+}
+
 # ダッシュボードの表示のまとまり（ページ）
 PAGES: list[tuple[str, list[str]]] = [
     ("チャンネル", [k for k, v in SETTINGS.items() if v.kind == "channel"]),
     ("VC・担当者", [k for k, v in SETTINGS.items() if v.kind in ("category", "user")]),
-    ("ロール", [k for k, v in SETTINGS.items() if v.kind == "role" and k not in RANK_KEYS.values()]),
+    ("ロール", [k for k, v in SETTINGS.items() if v.kind == "role" and k not in RANK_KEYS.values() and k not in APEX_RANK_KEYS.values()]),
     ("ランクロール", list(RANK_KEYS.values())),
+    ("Apexランクロール", list(APEX_RANK_KEYS.values())),
 ]
 
 _cache: dict[str, dict[str, int]] = {}

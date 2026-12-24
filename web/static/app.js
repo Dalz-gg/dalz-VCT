@@ -408,6 +408,7 @@ function settingsPage() {
       panelCard("wallet_panel", "points", "FPの案内パネル", "FPの貯め方の説明と、残高を確認できるボタンのパネルを、チャンネルの一番下に常に表示します。"),
       panelCard("level_panel", "levelup", "レベルの案内パネル", "XPの貯め方・レベルの目安・レベルアップ報酬の説明と、自分のレベルを確認できるボタンのパネルを、チャンネルの一番下に常に表示します。"),
       panelCard("achievement_panel", "trophy", "実績の案内パネル", "実績の種類・報酬・シークレット実績の説明と、自分の達成状況を見られるボタンのパネルを、チャンネルの一番下に常に表示します。"),
+      panelCard("apex_panel", "crosshair", "Apex 連携パネル", "Apex のアカウント連携・自分の戦績・サーバー内ランキング・オンライン状況のボタンがあるパネルを、チャンネルの一番下に常に表示します。ランクロールは「BOTの設定 → Apexランクロール」で決めます。"),
       panelsCard()),
     ...(state.data.vct_notify ? [vctNotifyCard()] : []),
     botSettingsCard(),
@@ -570,15 +571,18 @@ function botSettingsCard() {
       el("span", { class: dot }), el("div", { class: "grow" }, el("b", { text: it.label })), select);
   });
   let extra = null;
-  if (conf.pages[page].title === "ランクロール") {
-    const make = el("button", { class: "btn cut" }, icon("plus"), "ランクロールをまとめて作る");
+  const rankGame = { "ランクロール": ["valorant", "アイアン〜レディアント"], "Apexランクロール": ["apex", "ルーキー〜プレデター"] }[conf.pages[page].title];
+  if (rankGame) {
+    const [game, range] = rankGame;
+    const make = el("button", { class: "btn cut" }, icon("plus"), `${conf.pages[page].title}をまとめて作る`);
     make.onclick = () => busy(make, async () => {
-      const res = await api(`/api/guilds/${state.guildId}/rank-roles`, { method: "POST", json: {} });
+      const res = await api(`/api/guilds/${state.guildId}/rank-roles`, { method: "POST", json: { game } });
       await loadGuild();
       return res;
     });
+    const note = game === "apex" ? "Apex アカウントを連携した人に、ランクに合わせて自動で付けます。" : "";
     extra = el("div", { class: "actions" }, make,
-      el("span", { class: "muted", text: "アイアン〜レディアントをランクの色で作ります。設定済みのロールはそのまま、同じ名前のロールがあればそれを使います。" }));
+      el("span", { class: "muted", text: `${range}をランクの色で作ります。設定済みのロールはそのまま、同じ名前のロールがあればそれを使います。${note}` }));
   }
   return el("div", { class: "wide-card" }, card("gear", "BOTの設定", "BOTが使うチャンネル・ロール・カテゴリ・担当者。未設定の機能は動きません。",
     el("div", { class: "field" }, segment),
@@ -659,7 +663,7 @@ function panelsCard() {
         return res;
       });
     };
-    return el("div", { class: "list-row" }, icon({ intro_panel: "intro", wallet_panel: "points", level_panel: "levelup", achievement_panel: "trophy" }[p.kind] || "command"),
+    return el("div", { class: "list-row" }, icon({ intro_panel: "intro", wallet_panel: "points", level_panel: "levelup", achievement_panel: "trophy", apex_panel: "crosshair" }[p.kind] || "command"),
       el("div", { class: "grow" }, el("b", { text: p.label }), el("small", { text: channelName(p.channel_id) })), remove);
   });
   return card("list", "ピン止め中のパネル", "新しいメッセージが来るたびに一番下へ送り直しているパネルです。",
@@ -1518,8 +1522,22 @@ async function memberPage() {
     const points = pointsForm({ id: m.id, name: m.name });
     const give = el("button", { class: "btn primary cut" }, icon("points"), "実行");
     give.onclick = () => points.send(give, reload);
+    let apexPanel = null;
+    if (d.apex) {
+      const unlink = el("button", { class: "btn danger cut" }, icon("trash"), "連携を解除");
+      unlink.onclick = () => {
+        if (!confirm(`${m.name} の Apex の連携（${d.apex.player}）を解除しますか？ランクロールも外れます。`)) return;
+        act(unlink, "/apex", { method: "DELETE" });
+      };
+      apexPanel = panel("crosshair", "Apex の連携",
+        el("div", { class: "list-row" }, el("div", { class: "grow" }, el("b", { text: `${d.apex.player}（${d.apex.platform}）` }),
+          el("small", { text: `${d.apex.rank} ・ ${fmt(d.apex.rp)} RP ・ Lv.${fmt(d.apex.level)} ・ ${d.apex.status}（${d.apex.updated}の情報）` }))),
+        el("p", { class: "hint", text: "ほかの人の名前で登録されているときなどに解除できます。" }),
+        el("div", { class: "actions" }, unlink));
+    }
     return [el("div", { class: "grid" },
       panel("points", "FP・XPを増やす・減らす", ...points.nodes, el("div", { class: "actions" }, give)),
+      apexPanel,
       panel("edit", "値を編集", field("項目", fieldSel), field("新しい値", value, "レベルを変えると、そのレベルの最初のXPになります。レベルアップ報酬は出ません。"),
         el("div", { class: "actions" }, save)),
       panel("reset", "リセット", field("リセットする項目", partSel, "実績をリセットしても、受け取り済みの報酬はそのまま残ります。"),
