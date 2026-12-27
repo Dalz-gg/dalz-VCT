@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import time
 
 import aiohttp
@@ -22,8 +23,8 @@ from economy.db import EconomyDB, _now
 BRIDGE_URL = "https://api.apexlegendsstatus.com/bridge"
 NAMETOUID_URL = "https://api.apexlegendsstatus.com/nametouid"
 ORIGIN_URL = "https://api.apexlegendsstatus.com/origin"   # EA アカウント名 → 番号（PC）
-PENDING_RETRY = 5 * 60      # 「確認中」の人は 5 分ごとに探し直す
-PENDING_DAYS = 3            # これだけ探して見つからなければ、確認中をやめる
+SITE_URL = "https://apexlegendsstatus.com/"   # UID（番号）を調べるサイト
+URL_UID = re.compile(r"profile/uid/([A-Za-z0-9]+)/(\d{6,})")
 SEARCH_WAITS = (3, 6, 0)    # 名前検索が混んでいたとき、やり直すまでの待ち時間（秒）。最後の 0 は「待たずに次へ」
 MIN_INTERVAL = 2.0          # API を呼ぶ間隔（秒）
 DEFAULT_COOLDOWN = 120      # 429 のとき、これだけ呼ばない（秒）
@@ -42,13 +43,25 @@ NOT_FOUND = ("プレイヤーが見つかりません。機種と名前を確か
              "apexlegendsstatus.com で自分を検索して出てくる番号（UID）を入れても連携できます。")
 
 
-SEARCH_BUSY = ("Apex 側の名前検索が混んでいて、見つけられませんでした（名前の間違いではないかもしれません）。"
-               "少し時間をおいてもう一度試すか、apexlegendsstatus.com で自分を検索して出てくる番号（UID）を入れてください。")
+SEARCH_BUSY = ("名前ではうまく見つけられませんでした（Apex 側の名前検索が使えないことがあります）。"
+               "UID（番号）で連携してください。調べ方は下のとおりです。")
 
 
 def is_uid(text: str) -> bool:
     """数字だけ（6 桁以上）なら、名前ではなく Apex の番号（UID）として探す"""
     return text.isdigit() and len(text) >= 6
+
+
+def parse_uid_input(text: str) -> tuple[str | None, str | None]:
+    """入力から (UID, 機種) を読む。apexlegendsstatus.com のプロフィールの URL（…/profile/uid/PC/123…）なら機種も分かる。
+    数字だけなら (UID, None)。どちらでもなければ (None, None)（名前として扱う）"""
+    text = (text or "").strip()
+    m = URL_UID.search(text)
+    if m:
+        platform = m.group(1).upper()
+        return m.group(2), platform if platform in PLATFORMS else None
+    compact = text.replace(" ", "")
+    return (compact, None) if is_uid(compact) else (None, None)
 
 
 class ApexError(Exception):
@@ -154,7 +167,7 @@ def sort_ranking(rows: list[dict], by: str) -> list[dict]:
 
 
 def is_pending(row: dict | None) -> bool:
-    """連携を受け付けたが、まだ Apex 側で見つかっていない（BOT が自動で探し直している）"""
+    """以前の「確認中」の受付（名前で見つかるまで探し直していた。今は作らない。起動時に片付ける）"""
     return bool(row and (row.get("data") or {}).get("pending"))
 
 
@@ -165,10 +178,7 @@ def is_linked(row: dict | None) -> bool:
 def needs_refresh(row: dict, now: float) -> bool:
     if not row.get("fetched_at"):
         return True
-    if is_pending(row):
-        limit = PENDING_RETRY
-    else:
-        limit = REFRESH_ONLINE if (row.get("data") or {}).get("online") else REFRESH_OFFLINE
+    limit = REFRESH_ONLINE if (row.get("data") or {}).get("online") else REFRESH_OFFLINE
     return now - row["fetched_at"] >= limit
 
 
@@ -388,16 +398,16 @@ async def update_data(user_id, data: dict, now: float):
         await db.close()
 
 
-async def save_pending(user_id, player: str, platform: str, now: float):
-    """名前検索が混んでいて見つからなかったとき: 「確認中」として受け付ける（BOT が自動で探し直す）"""
+async def delete_pending() -> int:
+    """以前の「確認中」の受付を消す（名前では見つからなかったもの。UID で連携し直してもらう）"""
     db = await EconomyDB._connect()
     try:
-        await db.execute(
-            "INSERT INTO apex_links (user_id, player, platform, uid, data, fetched_at, linked_at) VALUES (?, ?, ?, NULL, ?, ?, ?) "
-            "ON CONFLICT(user_id) DO UPDATE SET player = excluded.player, platform = excluded.platform, uid = NULL, "
-            "data = excluded.data, fetched_at = excluded.fetched_at, linked_at = excluded.linked_at",
-            (str(user_id), player, platform, json.dumps({"pending": True, "since": now}), now, _now().isoformat()))
+        async with db.execute("SELECT user_id, data FROM apex_links") as cur:
+            ids = [r[0] for r in await cur.fetchall() if r[1] and json.loads(r[1]).get("pending")]
+        for uid in ids:
+            await db.execute("DELETE FROM apex_links WHERE user_id = ?", (uid,))
         await db.commit()
+        return len(ids)
     finally:
         await db.close()
 

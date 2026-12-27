@@ -296,8 +296,8 @@ def test_search_busy_retry_and_fallback(monkeypatch):
     asyncio.run(main())
 
 
-# ---------- EA の窓口（origin）・「確認中」で受け付けて、あとで自動で連携する ----------
-def test_origin_fallback_and_pending_flow(tmp_path, monkeypatch):
+# ---------- EA の窓口（origin）・名前で見つからないとき・URL での連携 ----------
+def test_origin_fallback_and_uid_link(tmp_path, monkeypatch):
     from cogs import apex_link as cog_mod
 
     setup_db(tmp_path)
@@ -354,30 +354,40 @@ def test_origin_fallback_and_pending_flow(tmp_path, monkeypatch):
             assert AX.is_linked(link) and link["uid"] == "1002222222" and roles["Platinum"] in member.roles
             await cog.unlink(member)
 
-            # どこでも見つからない → 確認中で受け付ける（ロールはまだ付かない・ランキングにも出ない）
-            link = await cog.link(member, "pendingUser", "PC")
-            assert AX.is_pending(link) and not AX.is_linked(link) and not member.roles
-            assert await cog.guild_rows(guild) == []
-            assert AX.needs_refresh(link, link["fetched_at"] + AX.PENDING_RETRY)
+            # 名前ではどこでも見つからない → UID の調べ方を出すためのエラー（確認中にはしない）
+            with pytest.raises(AX.ApexError) as err:
+                await cog.link(member, "pendingUser", "PC")
+            assert err.value.code == "search_busy" and "UID" in err.value.message
+            assert await AX.get_link(U1) is None and not member.roles
 
-            # まだ混んでいる → 確認中のまま
-            assert not await cog.refresh_one(await AX.get_link(U1))
-            assert AX.is_pending(await AX.get_link(U1)) and not sent
-
-            # 空いた → 自動で連携・ロール・DM
-            state["busy"] = False
-            assert await cog.refresh_one(await AX.get_link(U1))
-            link = await AX.get_link(U1)
-            assert AX.is_linked(link) and link["uid"] == "1005555555" and roles["Diamond"] in member.roles
-            assert sent and "連携ができました" in sent[-1]
-
-            # 3 日たっても見つからなければ、確認中をやめて DM で知らせる
-            state["busy"] = True
-            await AX.save_pending(U1, "pendingUser", "PC", 0.0)
-            row = await AX.get_link(U1)
-            row["data"]["since"] = 0.0
-            assert not await cog.retry_pending(row, AX.PENDING_DAYS * 86400 + 10)
-            assert await AX.get_link(U1) is None and "見つかりませんでした" in sent[-1]
+            # プロフィールのアドレス（URL）を貼ると、番号と機種を読み取って連携できる
+            link = await cog.link(member, "https://apexlegendsstatus.com/profile/uid/PC/1003333333", "PS4")
+            assert AX.is_linked(link) and link["uid"] == "1003333333" and link["platform"] == "PC"
+            assert roles["Platinum"] in member.roles
+            # 前の「確認中」の受付は片付ける
+            await AX.save_link(U2, "x", "PC", {"pending": True, "since": 0}, 0.0)
+            assert await AX.delete_pending() == 1 and await AX.get_link(U2) is None and AX.is_linked(await AX.get_link(U1))
             await cog.api.close()
+
+    asyncio.run(main())
+
+
+def test_parse_uid_input():
+    assert AX.parse_uid_input("https://apexlegendsstatus.com/profile/uid/PC/1000123456789") == ("1000123456789", "PC")
+    assert AX.parse_uid_input("apexlegendsstatus.com/profile/uid/PS4/2000000001?foo=1") == ("2000000001", "PS4")
+    assert AX.parse_uid_input("apexlegendsstatus.com/profile/uid/N64/2000000001") == ("2000000001", None)
+    assert AX.parse_uid_input(" 1000 1234 5678 ") == ("100012345678", None)
+    assert AX.parse_uid_input("Dalz01") == (None, None)
+    assert AX.parse_uid_input("12345") == (None, None)  # 短すぎる数字は名前扱い
+
+
+def test_panel_has_site_button():
+    from cogs import apex_link as cog_mod
+
+    async def main():
+        view = cog_mod.ApexPanelView()
+        urls = [getattr(i, "url", None) for i in view.children]
+        assert AX.SITE_URL in urls and view.is_persistent()
+        assert "UID" in cog_mod.panel_embed().description
 
     asyncio.run(main())
