@@ -1,5 +1,5 @@
 """Apex Legends のアカウント連携・ランクロールの自動付与・サーバー内ランキング・オンライン状況、
-シーズン・サーバー状況・プレデターのボーダー・ランク分布（全体の情報。チャンネルに固定する「Apex ボード」にもまとめる。データは economy/apex_info.py、画像は economy/apex_charts.py）。
+シーズン・サーバー状況・プレデターのボーダー・ランク分布（全体の情報。チャンネルに固定する「Apex インフォボード」にもまとめる。ランダム（レジェンド・武器・マップ）のデータは economy/apex_random.py。データは economy/apex_info.py、画像は economy/apex_charts.py）。
 
 - 連携: パネルの「連携・変更」か /apex link。機種を選んで、プレイヤー名を入れる（自己申告）
 - ランクロール: ダッシュボードの「BOT設定 → Apexランクロール」で決めたロールを、ランクに合わせて付け替える
@@ -19,6 +19,7 @@ from discord.ext import commands, tasks
 from economy import apex_charts as AC
 from economy import apex_info as AI
 from economy import apex_link as AX
+from economy import apex_random as AR
 from economy import features, settings
 from economy.emojis import e, pe, set_emojis
 from economy.sticky import sticky_panel
@@ -84,7 +85,7 @@ def ranking_embed(guild: discord.Guild, rows: list[dict], by: str) -> discord.Em
     title = "レベル" if by == "level" else "ランクポイント"
     lines = [f"## {e('trophy')}Apex ランキング", f"-# {title}順 ・ このサーバーで連携している {len(rows)}人", ""]
     if not rows:
-        lines.append("まだ誰も連携していません。Apex 連携パネルの「連携・変更」から登録できます。")
+        lines.append("まだ誰も連携していません。Apex 連携ボードの「連携・変更」から登録できます。")
     for i, r in enumerate(AX.sort_ranking(rows, by)[:RANKING_SIZE], 1):
         d = r["data"]
         place = e(f"medal{i}") if i <= 3 else f"`{i:>2}`"
@@ -244,8 +245,8 @@ def distribution_embed(dist: dict, mine: dict | None = None) -> discord.Embed:
 
 
 def board_embed(season: dict | None, servers: dict | None, predator: list[dict] | None, now: float) -> discord.Embed:
-    """Apex ボード（チャンネルに固定する、全体の情報のまとめ）"""
-    lines = [f"## {e('crosshair')}APEX BOARD", "-# 下のボタンを押すと、あなただけに詳しく表示されます", ""]
+    """Apex インフォボード（チャンネルに固定する、全体の情報のまとめ）"""
+    lines = [f"## {e('crosshair')}APEX INFO", "-# 下のボタンを押すと、あなただけに詳しく表示されます", ""]
     if season:
         end = season["ranked_end"] or season["end"]
         lines.append(f"{e('calendar')}**シーズン{season['number']}「{season['title']}」**")
@@ -272,6 +273,71 @@ def board_embed(season: dict | None, servers: dict | None, predator: list[dict] 
         lines.append("-# 今は取れませんでした")
     lines += ["", f"-# {BOARD_REFRESH_MINUTES}分ごとに自動で更新 ・ 最終更新 <t:{int(now)}:R>", f"-# {AI.CREDIT}"]
     return discord.Embed(description="\n".join(lines), color=COLOR)
+
+
+# ------------------------------------------------------------ ランダム
+RANDOM_ICON = {"legend": "users", "weapon": "crosshair", "map": "map", "loadout": "dice"}
+RANDOM_TITLE = {"legend": "レジェンド", "weapon": "武器", "map": "マップ", "loadout": "ロードアウト"}
+
+
+def random_menu_embed() -> discord.Embed:
+    return discord.Embed(description="\n".join([
+        f"## {e('dice')}ランダム",
+        "下のボタンで、ランダムに選ぶものを決めてください。",
+        "",
+        f"{e('users')}**レジェンド**",
+        f"-# {len(AR.LEGENDS)}人から1人",
+        f"{e('crosshair')}**武器**",
+        f"-# {len(AR.WEAPONS)}種類から1つ",
+        f"{e('map')}**マップ**",
+        f"-# {len(AR.MAPS)}つから1つ",
+        f"{e('dice')}**ロードアウト**",
+        "-# レジェンド・武器2つ・マップをまとめて",
+        "",
+        "-# 何回でも押し直せます。結果は「みんなに見せる」でチャンネルに出せます",
+    ]), color=COLOR)
+
+
+def pick_embed(category: str, item: AR.Pick) -> discord.Embed:
+    embed = discord.Embed(description="\n".join([
+        f"### {e(RANDOM_ICON[category])}{RANDOM_TITLE[category]}",
+        f"# {item.ja}",
+        f"-# {item.kind} ・ {item.en}",
+        f"-# {AR.CREDIT[category]}",
+    ]), color=COLOR)
+    embed.set_image(url=item.image)
+    return embed
+
+
+def loadout_embeds(load: dict) -> list[discord.Embed]:
+    legend, (w1, w2), stage = load["legend"], load["weapons"], load["map"]
+    head = discord.Embed(description="\n".join([
+        f"## {e('dice')}ロードアウト",
+        "",
+        f"{e('users')}**{legend.ja}**",
+        f"-# {legend.kind} ・ {legend.en}",
+        f"{e('crosshair')}**{w1.ja}**",
+        f"-# {w1.kind} ・ {w1.en}",
+        f"{e('crosshair')}**{w2.ja}**",
+        f"-# {w2.kind} ・ {w2.en}",
+        f"{e('map')}**{stage.ja}**",
+        f"-# {stage.en}",
+        "",
+        "-# 画像: EA（ea.com）・Apex Legends Wiki（apexlegends.fandom.com）",
+    ]), color=COLOR)
+    head.set_thumbnail(url=legend.image)
+    images = []
+    for item in (w1, w2, stage):
+        em = discord.Embed(description=f"-# {item.ja}", color=COLOR)
+        em.set_image(url=item.image)
+        images.append(em)
+    return [head, *images]
+
+
+def random_result(category: str) -> list[discord.Embed]:
+    if category == "loadout":
+        return loadout_embeds(AR.loadout())
+    return [pick_embed(category, AR.pick(category))]
 
 
 def panel_embed() -> discord.Embed:
@@ -374,18 +440,56 @@ class ApexPanelView(discord.ui.View):
         await self.cog(interaction).send_online(interaction, ephemeral=True)
 
 
-@sticky_panel("apex_panel", "Apex 連携パネル")
+@sticky_panel("apex_panel", "Apex 連携ボード")
 async def build_panel(bot, channel):
     return {"embed": panel_embed(), "view": ApexPanelView()}
 
 
+class RandomView(discord.ui.View):
+    """ランダムのボード（押した人だけに見える）。押すたびに結果を書き換える"""
+
+    def __init__(self, user_id: int):
+        super().__init__(timeout=900)
+        self.user_id = user_id
+        self.result: list[discord.Embed] | None = None
+        set_emojis(self, legend_btn="users", weapon_btn="crosshair", map_btn="map", loadout_btn="dice", share_btn="megaphone")
+        self.share_btn.disabled = True
+
+    async def roll(self, interaction: discord.Interaction, category: str):
+        self.result = random_result(category)
+        self.share_btn.disabled = False
+        await interaction.response.edit_message(embeds=self.result, view=self)
+
+    @discord.ui.button(label="レジェンド", style=discord.ButtonStyle.secondary)
+    async def legend_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.roll(interaction, "legend")
+
+    @discord.ui.button(label="武器", style=discord.ButtonStyle.secondary)
+    async def weapon_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.roll(interaction, "weapon")
+
+    @discord.ui.button(label="マップ", style=discord.ButtonStyle.secondary)
+    async def map_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.roll(interaction, "map")
+
+    @discord.ui.button(label="ロードアウト", style=discord.ButtonStyle.secondary)
+    async def loadout_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.roll(interaction, "loadout")
+
+    @discord.ui.button(label="みんなに見せる", style=discord.ButtonStyle.danger, row=1)
+    async def share_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not self.result:
+            return await interaction.response.send_message(f"{e('alert')}先に、選ぶものを押してください。", ephemeral=True)
+        await interaction.response.send_message(f"{interaction.user.mention} のランダムの結果", embeds=self.result,
+                                                allowed_mentions=discord.AllowedMentions.none())
+
+
 class ApexBoardView(discord.ui.View):
-    """Apex ボードのボタン（結果は押した人だけに出す）。全体の情報の 4 つは、以前の連携パネルと同じ custom_id"""
+    """Apex インフォボードのボタン（結果は押した人だけに出す）。4 つは以前の連携パネルと同じ custom_id"""
 
     def __init__(self):
         super().__init__(timeout=None)
-        set_emojis(self, stats_btn="crosshair", ranking_btn="trophy", online_btn="users", link_btn="link",
-                   season_btn="calendar", servers_btn="server", predator_btn="rank_predator", dist_btn="chart")
+        set_emojis(self, season_btn="calendar", dist_btn="chart", predator_btn="rank_predator", servers_btn="server", random_btn="dice")
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         return not await features.deny(interaction, "apex")
@@ -393,40 +497,28 @@ class ApexBoardView(discord.ui.View):
     def cog(self, interaction) -> "ApexLinkCog":
         return interaction.client.get_cog("ApexLinkCog")
 
-    @discord.ui.button(label="自分の戦績", style=discord.ButtonStyle.secondary, custom_id="apex_board:stats")
-    async def stats_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await self.cog(interaction).send_stats(interaction, interaction.user, ephemeral=True)
-
-    @discord.ui.button(label="ランキング", style=discord.ButtonStyle.secondary, custom_id="apex_board:ranking")
-    async def ranking_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await self.cog(interaction).send_ranking(interaction, "rp", ephemeral=True)
-
-    @discord.ui.button(label="オンライン", style=discord.ButtonStyle.secondary, custom_id="apex_board:online")
-    async def online_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await self.cog(interaction).send_online(interaction, ephemeral=True)
-
-    @discord.ui.button(label="連携", style=discord.ButtonStyle.danger, custom_id="apex_board:link")
-    async def link_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await self.cog(interaction).open_link(interaction)
-
-    @discord.ui.button(label="シーズン", style=discord.ButtonStyle.secondary, custom_id="apex_panel:season", row=1)
+    @discord.ui.button(label="シーズン", style=discord.ButtonStyle.secondary, custom_id="apex_panel:season")
     async def season_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self.cog(interaction).send_season(interaction, ephemeral=True)
 
-    @discord.ui.button(label="サーバー", style=discord.ButtonStyle.secondary, custom_id="apex_panel:servers", row=1)
-    async def servers_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await self.cog(interaction).send_servers(interaction, ephemeral=True)
-
-    @discord.ui.button(label="プレデター", style=discord.ButtonStyle.secondary, custom_id="apex_panel:predator", row=1)
-    async def predator_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await self.cog(interaction).send_predator(interaction, ephemeral=True)
-
-    @discord.ui.button(label="ランク分布", style=discord.ButtonStyle.secondary, custom_id="apex_panel:distribution", row=1)
+    @discord.ui.button(label="ランク分布", style=discord.ButtonStyle.secondary, custom_id="apex_panel:distribution")
     async def dist_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self.cog(interaction).send_distribution(interaction, ephemeral=True)
 
+    @discord.ui.button(label="プレデター", style=discord.ButtonStyle.secondary, custom_id="apex_panel:predator")
+    async def predator_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.cog(interaction).send_predator(interaction, ephemeral=True)
 
-@sticky_panel("apex_board", "Apex ボード")
+    @discord.ui.button(label="サーバー", style=discord.ButtonStyle.secondary, custom_id="apex_panel:servers")
+    async def servers_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.cog(interaction).send_servers(interaction, ephemeral=True)
+
+    @discord.ui.button(label="ランダム", style=discord.ButtonStyle.danger, custom_id="apex_board:random")
+    async def random_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.cog(interaction).open_random(interaction)
+
+
+@sticky_panel("apex_board", "Apex インフォボード")
 async def build_board(bot, channel):
     cog = bot.get_cog("ApexLinkCog")
     embed = await cog.board() if cog else board_embed(None, None, None, time.time())
@@ -453,7 +545,7 @@ class OnlineRefreshView(discord.ui.View):
 # Cog
 # ==========================================
 class ApexLinkCog(commands.Cog):
-    apex = app_commands.Group(name="apex", description="Apex Legends の連携・戦績・ランキング・シーズン・サーバー状況・プレデター・ランク分布", guild_only=True)
+    apex = app_commands.Group(name="apex", description="Apex Legends の連携・戦績・ランキング・シーズン・サーバー状況・プレデター・ランク分布・ランダム", guild_only=True)
 
     def __init__(self, bot: commands.Bot):
         self.bot = bot
@@ -596,7 +688,7 @@ class ApexLinkCog(commands.Cog):
         if not AX.is_linked(link):
             who = "あなたは" if member.id == interaction.user.id else f"{member.display_name} さんは"
             return await interaction.response.send_message(
-                f"{e('alert')}{who}まだ Apex を連携していません。Apex 連携パネルの「連携・変更」か `/apex link` から登録できます。", ephemeral=True)
+                f"{e('alert')}{who}まだ Apex を連携していません。Apex 連携ボードの「連携・変更」か `/apex link` から登録できます。", ephemeral=True)
         await interaction.response.send_message(embed=stats_embed(member, link, time.time()), ephemeral=ephemeral)
 
     async def send_ranking(self, interaction: discord.Interaction, by: str, ephemeral: bool):
@@ -676,7 +768,10 @@ class ApexLinkCog(commands.Cog):
             return distribution_embed(dist, mine), file
         await self._info_reply(interaction, ephemeral, build)
 
-    # ------------------------------------------------------------ Apex ボード（固定）
+    async def open_random(self, interaction: discord.Interaction):
+        await interaction.response.send_message(embed=random_menu_embed(), view=RandomView(interaction.user.id), ephemeral=True)
+
+    # ------------------------------------------------------------ Apex インフォボード（固定）
     async def _quiet(self, load, seconds: float = 8):
         try:
             return await asyncio.wait_for(load(), seconds)
@@ -703,7 +798,7 @@ class ApexLinkCog(commands.Cog):
             if not channel or not await features.is_on(channel.guild.id, "apex"):
                 continue
             try:
-                await channel.get_partial_message(panel["message_id"]).edit(embed=embed)
+                await channel.get_partial_message(panel["message_id"]).edit(embed=embed, view=ApexBoardView())  # ボタンの並びも新しくする
             except discord.HTTPException:
                 pass  # 送り直しの途中で消えたなど。次の回に任せる
 
@@ -746,6 +841,10 @@ class ApexLinkCog(commands.Cog):
     @apex.command(name="predator", description="プレデターのボーダー RP（機種ごと）とその推移を表示します")
     async def cmd_predator(self, interaction: discord.Interaction):
         await self.send_predator(interaction, ephemeral=False)
+
+    @apex.command(name="random", description="Apex のレジェンド・武器・マップをランダムに選びます")
+    async def cmd_random(self, interaction: discord.Interaction):
+        await self.open_random(interaction)
 
     @apex.command(name="ranks", description="Apex のランク分布（どのランクに何%いるか）を表示します")
     async def cmd_ranks(self, interaction: discord.Interaction):

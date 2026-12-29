@@ -33,7 +33,7 @@ FEATURES: dict[str, Feature] = {
     "vct": Feature("VCT 情報", "/vct の結果・日程・トーナメント表、ライブパネル、自動のお知らせ", "megaphone"),
     "valorant": Feature("VALORANT 戦績", "/valo-rank /valo-status と VALORANT ポータル", "crosshair"),
     "apex_recruitment": Feature("Apex ランク募集", "Apex Legends の3人ランク募集パネル", "crosshair"),
-    "apex": Feature("Apex 戦績", "Apex のアカウント連携・ランクロールの自動付与・サーバー内ランキング・オンライン状況、シーズン・サーバー状況・プレデターのボーダー・ランク分布（/apex）", "crosshair"),
+    "apex": Feature("Apex 戦績", "Apex のアカウント連携・ランクロールの自動付与・サーバー内ランキング・オンライン状況、シーズン・サーバー状況・プレデターのボーダー・ランク分布・ランダム（/apex）", "crosshair"),
     "intro": Feature("自己紹介", "/intro と自己紹介パネル", "intro"),
     "poll": Feature("投票", "投票パネル（作るのは運営）", "chart"),
 }

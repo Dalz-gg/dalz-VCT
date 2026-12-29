@@ -87,7 +87,7 @@ Discord サーバー ─┬─ BOT「VCT FAN JP」（このリポジトリ。Pyt
 | `community_sync.py` | サイトへコミュニティの集計を送る |
 | `valo.py` `newvalo.py` `vc_recruitment.py` など | VALORANT 戦績・募集・VC 関連 |
 | `apex.py` | Apex のマップローテーション（`/map` など。環境変数 `APEX_API_KEY` が必要） |
-| `apex_link.py` | Apex のアカウント連携・ランクロールの自動付与・サーバー内ランキング・オンライン状況、シーズン・サーバー状況・プレデターのボーダー・ランク分布（`/apex`、Apex 連携パネル、全体の情報をまとめて 10 分ごとに書き換える固定の「Apex ボード」）。色の印・ランク・機種の絵は BOT のカスタム絵文字（`economy/emoji_art.py`）。全体の情報の取得は `economy/apex_info.py`（取ったものはしばらく使い回す）、画像は `economy/apex_charts.py`。データと API は `economy/apex_link.py`。`APEX_API_KEY` を使う。API の回数制限があるので、情報は少しずつ順番に取り直す |
+| `apex_link.py` | Apex のアカウント連携・ランクロールの自動付与・サーバー内ランキング・オンライン状況、シーズン・サーバー状況・プレデターのボーダー・ランク分布・ランダム（`/apex`）。固定のボードは 2 つ: UID 連携・戦績・ランキング・オンラインの「Apex 連携ボード」（`apex_panel`）と、全体の情報を 10 分ごとに書き換え、シーズン・ランク分布・プレデター・サーバー・ランダムのボタンがある「Apex インフォボード」（`apex_board`）。ランダムのレジェンド・武器・マップの一覧（日本語版の正式な名前と画像のリンク）は `economy/apex_random.py`。新しいレジェンドなどが出たら足す。色の印・ランク・機種の絵は BOT のカスタム絵文字（`economy/emoji_art.py`）。全体の情報の取得は `economy/apex_info.py`（取ったものはしばらく使い回す）、画像は `economy/apex_charts.py`。データと API は `economy/apex_link.py`。`APEX_API_KEY` を使う。API の回数制限があるので、情報は少しずつ順番に取り直す |
 | `antispam.py` | 荒らし対策（連投・NGワード・招待リンク・レイドなど）。設定はダッシュボードの「荒らし対策」タブだけ（コマンドは無い） |
 
 ---

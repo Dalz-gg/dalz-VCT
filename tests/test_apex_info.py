@@ -184,7 +184,7 @@ def test_board_and_season_card():
     season = AI.parse_season(SEASON)
     rows = cog.predator_rows(AI.parse_predator(PREDATOR), None)
     em = cog.board_embed(season, AI.parse_servers(SERVERS), rows, 6000)
-    assert not em.fields and "APEX BOARD" in em.description and "21,000" in em.description
+    assert not em.fields and "APEX INFO" in em.description and "21,000" in em.description
     assert "2 か所" in em.description and "apexlegendsstatus.com" in em.description
     empty = cog.board_embed(None, None, None, 6000)
     assert empty.description.count("取れませんでした") == 3
@@ -206,3 +206,23 @@ def test_apex_icons_render():
     for key in keys:
         assert key in ICONS
         assert Image.open(io.BytesIO(render_icon(key))).size == (128, 128)
+
+
+def test_random_data_and_embeds():
+    import random
+    from economy import apex_random as AR
+    from cogs import apex_link as cog
+    assert len(AR.LEGENDS) >= 28 and len(AR.WEAPONS) >= 29 and len(AR.MAPS) >= 6
+    for items in AR.CATEGORIES.values():
+        assert len({p.ja for p in items}) == len(items)  # 同じ名前が無い
+        for p in items:
+            assert p.ja and p.en and p.kind and p.image.startswith("https://")
+    rng = random.Random(1)
+    load = AR.loadout(rng)
+    assert load["weapons"][0] != load["weapons"][1]
+    for category in ("legend", "weapon", "map"):
+        [em] = cog.random_result(category)
+        assert not em.fields and em.image.url.startswith("https://") and "# " in em.description
+    embeds = cog.random_result("loadout")
+    assert len(embeds) == 4 and embeds[0].thumbnail.url and all(em.image.url for em in embeds[1:])
+    assert not cog.random_menu_embed().fields

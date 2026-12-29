@@ -520,6 +520,12 @@ def _status(mark):
     return draw
 
 
+def _dice(p):  # ランダム（サイコロ）
+    p.rect(-0.9, -0.9, 0.9, 0.9, 0.28)
+    for x, y in ((-0.44, -0.44), (0.44, -0.44), (0, 0), (-0.44, 0.44), (0.44, 0.44)):
+        p.dot(x, y, 0.15, fill=HOLE)
+
+
 def _server(p):  # サーバー（ラック）
     for y in (-0.86, -0.26, 0.34):
         p.rect(-0.9, y, 0.9, y + 0.5, 0.12)
@@ -671,6 +677,7 @@ ICONS = {
     "dot_yellow": (_dot(YELLOW), YELLOW),
     "dot_gray": (_dot(GRAY), GRAY),
     "server": (_server, BLUE),
+    "dice": (_dice, PURPLE),
     "st_ok": (_status("ok"), GREEN),
     "st_slow": (_status("slow"), YELLOW),
     "st_down": (_status("down"), RED),
