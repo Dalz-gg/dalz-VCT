@@ -1,4 +1,4 @@
-"""VALORANT のランクロール（アイアン〜レディアント）をまとめて作る。
+"""ランクロールをまとめて作る（VALORANT: アイアン〜レディアント、Apex: ルーキー〜プレデター）。
 
 ダッシュボードの「ランクロール」ページのボタンから呼ぶ。
 - BOTの設定（rank_*）がすでにあって、そのロールがサーバーにあるものは触らない
@@ -41,8 +41,25 @@ RANK_ROLES: list[RankRole] = [
 ]
 assert [r.key for r in RANK_ROLES] == list(settings.RANK_KEYS.values())
 
+# Apex Legends（低い順）。アイコンの画像は無いので色だけ
+APEX_RANK_ROLES: list[RankRole] = [
+    RankRole("apex_rank_rookie", "Rookie", "Apex ルーキー", 0x8A7B6B, ""),
+    RankRole("apex_rank_bronze", "Bronze", "Apex ブロンズ", 0xB07A4E, ""),
+    RankRole("apex_rank_silver", "Silver", "Apex シルバー", 0xB9C2C9, ""),
+    RankRole("apex_rank_gold", "Gold", "Apex ゴールド", 0xE3B04B, ""),
+    RankRole("apex_rank_platinum", "Platinum", "Apex プラチナ", 0x4FB3BF, ""),
+    RankRole("apex_rank_diamond", "Diamond", "Apex ダイヤモンド", 0x5D8CF0, ""),
+    RankRole("apex_rank_master", "Master", "Apex マスター", 0xA65CE8, ""),
+    RankRole("apex_rank_predator", "Apex Predator", "Apex プレデター", 0xE0393E, ""),
+]
+assert [r.key for r in APEX_RANK_ROLES] == list(settings.APEX_RANK_KEYS.values())
+
+GAMES = {"valorant": RANK_ROLES, "apex": APEX_RANK_ROLES}
+
 
 def _icon_bytes(spec: RankRole) -> bytes | None:
+    if not spec.icon:
+        return None
     path = os.path.join(RANK_DIR, spec.icon)
     try:
         with open(path, "rb") as f:
@@ -51,15 +68,16 @@ def _icon_bytes(spec: RankRole) -> bytes | None:
         return None
 
 
-async def create_rank_roles(guild: discord.Guild, reason: str = "ランクロールをまとめて作成") -> dict:
+async def create_rank_roles(guild: discord.Guild, reason: str = "ランクロールをまとめて作成", game: str = "valorant") -> dict:
     """{"created": [名前], "linked": [名前], "kept": [名前]} を返す。
     BOT に「ロールの管理」が無いときは discord.Forbidden がそのまま出る"""
     current = await settings.overrides(guild.id)
     by_name = {r.name: r for r in guild.roles if not r.managed and not r.is_default()}
     use_icons = "ROLE_ICONS" in guild.features
     created, linked, kept = [], [], []
-    # 新しいロールは一番下に入るので、上に来てほしいレディアントから作る
-    for spec in reversed(RANK_ROLES):
+    specs = GAMES[game]
+    # 新しいロールは一番下に入るので、上に来てほしい高いランクから作る
+    for spec in reversed(specs):
         role_id = current.get(spec.key)
         if role_id and guild.get_role(role_id):
             kept.append(spec.name)
@@ -78,5 +96,5 @@ async def create_rank_roles(guild: discord.Guild, reason: str = "ランクロー
                 role = await guild.create_role(**kwargs)  # アイコンだけ断られたときは無しで作る
             created.append(spec.name)
         await settings.set_id(guild.id, spec.key, role.id)
-    order = [r.name for r in RANK_ROLES]
+    order = [r.name for r in specs]
     return {k: sorted(v, key=order.index) for k, v in (("created", created), ("linked", linked), ("kept", kept))}

@@ -42,3 +42,28 @@ def test_broken_file_is_ignored(tmp_path, monkeypatch):
     path.write_text("{broken", encoding="utf-8")
     monkeypatch.setattr(server, "SESSIONS_PATH", str(path))
     assert Dashboard(FakeBot(), "https://example.test", "dummy", 0).sessions == {}
+
+
+def test_static_files_are_revalidated(tmp_path):
+    """画面の部品（JS・CSS）は毎回新しいか確かめさせる（Restart 後に古い画面が残らないように）"""
+    import asyncio
+    from aiohttp.test_utils import TestClient, TestServer
+    from web.server import Dashboard
+
+    class Bot:
+        guilds = []
+
+        def get_guild(self, gid):
+            return None
+
+        def get_cog(self, name):
+            return None
+
+    async def main():
+        async with TestClient(TestServer(Dashboard(Bot(), "http://localhost", "dummy", 0).app)) as client:
+            res = await client.get("/static/app.js")
+            assert res.status == 200 and res.headers["Cache-Control"] == "no-cache"
+            again = await client.get("/static/app.js", headers={"If-Modified-Since": res.headers["Last-Modified"]})
+            assert again.status == 304  # 変わっていなければ中身は送らない
+
+    asyncio.run(main())

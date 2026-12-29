@@ -155,6 +155,17 @@ CREATE TABLE IF NOT EXISTS poll_votes (
     voted_at TEXT NOT NULL,
     PRIMARY KEY (poll_id, user_id, choice)
 );
+-- Apex Legends のアカウント連携（economy/apex_link.py）。Discord のユーザーごとに 1 つ（サーバー共通）
+CREATE TABLE IF NOT EXISTS apex_links (
+    user_id TEXT PRIMARY KEY,
+    player TEXT NOT NULL,          -- 登録したプレイヤー名
+    platform TEXT NOT NULL,        -- PC / PS4 / X1 / SWITCH
+    uid TEXT,                      -- Apex のユーザーID（同じアカウントは 1 人だけ）
+    data TEXT,                     -- 最後に取った情報（JSON）
+    fetched_at REAL,               -- 最後に API で取った時刻（unix 秒）
+    linked_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS apex_links_uid ON apex_links (uid) WHERE uid IS NOT NULL;
 -- 機能の ON/OFF（economy/features.py）。行が無い機能は ON
 CREATE TABLE IF NOT EXISTS guild_features (
     guild_id TEXT NOT NULL,
