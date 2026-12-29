@@ -1,4 +1,5 @@
-"""Apex Legends のアカウント連携・ランクロールの自動付与・サーバー内ランキング・オンライン状況。
+"""Apex Legends のアカウント連携・ランクロールの自動付与・サーバー内ランキング・オンライン状況、
+シーズン・サーバー状況・プレデターのボーダー・ランク分布（全体の情報。データは economy/apex_info.py、画像は economy/apex_charts.py）。
 
 - 連携: パネルの「連携・変更」か /apex link。機種を選んで、プレイヤー名を入れる（自己申告）
 - ランクロール: ダッシュボードの「BOT設定 → Apexランクロール」で決めたロールを、ランクに合わせて付け替える
@@ -6,12 +7,17 @@
 - ランキング・オンライン状況は、このサーバーで連携しているメンバーだけを出す
 データと API は economy/apex_link.py。機能の ON/OFF のキーは "apex"。
 """
+import asyncio
+import datetime
+import io
 import time
 
 import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
+from economy import apex_charts as AC
+from economy import apex_info as AI
 from economy import apex_link as AX
 from economy import features, settings
 from economy.emojis import e, pe
@@ -23,6 +29,7 @@ MANUAL_REFRESH_COOLDOWN = 60
 MANUAL_REFRESH_MAX = 5
 RANKING_SIZE = 15
 STATUS_DOT = {"playing": "🟢", "lobby": "🟡", "offline": "⚫"}
+SERVER_DOT = {"UP": "🟢", "SLOW": "🟡", "DOWN": "🔴", "OVERLOADED": "🔴", "UNKNOWN": "⚫"}
 UID_GUIDE = (
     "### UID（番号）の調べ方\n"
     "1. 下の「UID を調べる」を押して、apexlegendsstatus.com を開く\n"
@@ -91,6 +98,100 @@ def online_embed(rows: list[dict], now: float) -> discord.Embed:
     return discord.Embed(description="\n".join(lines), color=COLOR)
 
 
+# ------------------------------------------------------------ 全体の情報
+def _jst_date(ts: int | None) -> datetime.date | None:
+    return datetime.datetime.fromtimestamp(ts, AI.JST).date() if ts else None
+
+
+def progress_bar(ratio: float, width: int = 16) -> str:
+    filled = round(ratio * width)
+    return "█" * filled + "░" * (width - filled)
+
+
+def season_embed(season: dict, now: float) -> discord.Embed:
+    lines = [f"## {e('calendar')}シーズン{season['number']}「{season['title']}」"]
+    if season["tagline"]:
+        lines.append(f"-# {season['tagline']}")
+    lines += ["", f"### ランク: スプリット {season['split']}", f"**シーズン開始** <t:{season['start']}:D>"]
+    if season["split_at"]:
+        when = f"<t:{season['split_at']}:D>" + (f"（<t:{season['split_at']}:R>）" if season["split_at"] > now else "")
+        lines.append(f"**スプリット2開始** {when}")
+    if season["ranked_end"]:
+        lines.append(f"**ランク終了** <t:{season['ranked_end']}:f>（<t:{season['ranked_end']}:R>）")
+    lines.append(f"**シーズン終了** <t:{season['end']}:f>（<t:{season['end']}:R>）")
+    ratio = AI.season_progress(season, now)
+    lines += ["", f"`{progress_bar(ratio)}` {round(ratio * 100)}%（シーズンの進み具合）"]
+    if season["url"]:
+        lines.append(f"-# [公式サイトで見る]({season['url']})")
+    lines.append("-# データ: Jumpmaster（api.jumpmaster.xyz）")
+    return discord.Embed(description="\n".join(lines), color=COLOR)
+
+
+def servers_embed(servers: dict) -> discord.Embed:
+    problems = AI.server_problems(servers)
+    lines = [f"## {e('globe')}Apex のサーバー状況"]
+    if problems:
+        lines.append(f"{e('alert')}**正常でないところがあります**")
+        lines += [f"- {p}" for p in problems]
+    else:
+        lines.append("今のところ、問題は見つかっていません。")
+    for label, regions in servers["services"]:
+        lines += ["", f"### {label}", "　".join(f"{SERVER_DOT[st]}{name}" for name, st, _ in regions)]
+    if servers["platforms"]:
+        lines += ["", "### 機種のネットワーク", "　".join(f"{SERVER_DOT[st]}{name}" for name, st in servers["platforms"])]
+    lines += ["", "-# 🟢正常　🟡遅い　🔴停止・混雑　⚫不明 ・ 約3分ごとに更新",
+              f"-# {AI.CREDIT}"]
+    return discord.Embed(description="\n".join(lines), color=COLOR)
+
+
+def predator_embed(current: dict | None, history: dict | None, season: dict | None) -> discord.Embed:
+    lines = [f"## {e('trophy')}プレデターのボーダー"]
+    head = f"シーズン{season['number']} スプリット{season['split']} ・ " if season else ""
+    lines.append(f"-# {head}バトルロイヤルのランク ・ 機種ごとの上位750人に入るのに必要な RP")
+    lines.append("")
+    series = (history or {}).get("series", {})
+    for code in AI.PLATFORM_ORDER:
+        values = [v for v in series.get(code, []) if v is not None]
+        now_rp = (current or {}).get(code, {}).get("rp") or (values[-1] if values else None)
+        if not now_rp:
+            continue
+        diff = ""
+        if current and code in current:
+            base = values[-1] if values else None   # 記録のいちばん新しい日（前日）との差
+        else:
+            base = values[-2] if len(values) >= 2 else None
+        if base is not None and now_rp != base:
+            diff = f"（24時間で {'+' if now_rp > base else ''}{now_rp - base:,}）"
+        masters = (current or {}).get(code, {}).get("masters")
+        extra = f" ・ マスター以上 {masters:,}人" if masters else ""
+        lines.append(f"**{AI.PLATFORM_NAMES[code]}**　**{now_rp:,} RP**{diff}{extra}")
+    updated = [p["updated"] for p in (current or {}).values() if p.get("updated")]
+    if updated:
+        lines.append(f"-# 更新 <t:{max(updated)}:R>")
+    elif history:
+        lines.append("-# 今の値を取れなかったため、前日までの記録を出しています")
+    lines.append(f"-# グラフは日ごとの記録 ・ {AI.CREDIT}")
+    embed = discord.Embed(description="\n".join(lines), color=COLOR)
+    return embed
+
+
+def distribution_embed(dist: dict, mine: dict | None = None) -> discord.Embed:
+    season = f"シーズン{dist['season'][0]} スプリット{dist['season'][1]} ・ " if dist.get("season") else ""
+    lines = [f"## {e('chart')}ランク分布（バトルロイヤル）",
+             f"-# {season}apexlegendsstatus.com に記録がある {dist['players']:,}人", ""]
+    for t in reversed(dist["tiers"]):
+        ja = AX.RANK_JA.get(t["rank"], t["rank"])
+        top = AI.top_percent(dist, t["rank"])
+        upper = f"　（{ja}以上で上位 {top}%）" if t["rank"] not in ("Apex Predator", "Rookie") else ""
+        lines.append(f"**{ja}**　{t['pct']:.1f}%　{t['count']:,}人{upper}")
+    if mine and mine.get("rank_name") in AI.RANKS:
+        lines += ["", f"あなた（{AX.rank_label(mine)}）は **上位 {AI.top_percent(dist, mine['rank_name'])}%** です"]
+    if dist.get("updated"):
+        lines.append(f"-# 更新 <t:{dist['updated']}:R>")
+    lines.append(f"-# {AI.CREDIT}")
+    return discord.Embed(description="\n".join(lines), color=COLOR)
+
+
 def panel_embed() -> discord.Embed:
     platforms = " ・ ".join(AX.PLATFORMS.values())
     return discord.Embed(description=(
@@ -99,7 +200,8 @@ def panel_embed() -> discord.Embed:
         "連携には Apex の **UID（番号）** を使います。最初の 1 回だけ調べれば、あとは全部自動です。\n\n"
         f"{UID_GUIDE}\n\n"
         f"-# 対応機種: {platforms}\n"
-        "-# ランク・レベル・オンライン状況は、少しずつ自動で更新されます"
+        "-# ランク・レベル・オンライン状況は、少しずつ自動で更新されます\n"
+        "-# 下の段のボタンで、シーズン・サーバー状況・プレデターのボーダー・ランク分布も見られます（連携しなくても使えます）"
     ), color=COLOR)
 
 
@@ -166,6 +268,10 @@ class ApexPanelView(discord.ui.View):
         self.stats_btn.emoji = pe("crosshair")
         self.ranking_btn.emoji = pe("trophy")
         self.online_btn.emoji = pe("users")
+        self.season_btn.emoji = pe("calendar")
+        self.servers_btn.emoji = pe("globe")
+        self.predator_btn.emoji = pe("trophy")
+        self.dist_btn.emoji = pe("chart")
         self.add_item(site_button())  # UID を調べるサイト（リンクのボタンなので、再起動しても使える）
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
@@ -189,6 +295,22 @@ class ApexPanelView(discord.ui.View):
     @discord.ui.button(label="オンライン", style=discord.ButtonStyle.secondary, custom_id="apex_panel:online")
     async def online_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self.cog(interaction).send_online(interaction, ephemeral=True)
+
+    @discord.ui.button(label="シーズン", style=discord.ButtonStyle.secondary, custom_id="apex_panel:season", row=1)
+    async def season_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.cog(interaction).send_season(interaction, ephemeral=True)
+
+    @discord.ui.button(label="サーバー状況", style=discord.ButtonStyle.secondary, custom_id="apex_panel:servers", row=1)
+    async def servers_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.cog(interaction).send_servers(interaction, ephemeral=True)
+
+    @discord.ui.button(label="プレデター", style=discord.ButtonStyle.secondary, custom_id="apex_panel:predator", row=1)
+    async def predator_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.cog(interaction).send_predator(interaction, ephemeral=True)
+
+    @discord.ui.button(label="ランク分布", style=discord.ButtonStyle.secondary, custom_id="apex_panel:distribution", row=1)
+    async def dist_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.cog(interaction).send_distribution(interaction, ephemeral=True)
 
 
 @sticky_panel("apex_panel", "Apex 連携パネル")
@@ -216,12 +338,14 @@ class OnlineRefreshView(discord.ui.View):
 # Cog
 # ==========================================
 class ApexLinkCog(commands.Cog):
-    apex = app_commands.Group(name="apex", description="Apex Legends のアカウント連携・戦績・ランキング・オンライン状況", guild_only=True)
+    apex = app_commands.Group(name="apex", description="Apex Legends の連携・戦績・ランキング・シーズン・サーバー状況・プレデター・ランク分布", guild_only=True)
 
     def __init__(self, bot: commands.Bot):
         self.bot = bot
         self.api = AX.ApexAPI()
         self.manual_refresh: dict[int, float] = {}  # サーバー → 最後に「更新」を押した時刻
+        self.info = AI.ApexInfo()
+        self.images: dict[str, tuple[float, bytes]] = {}  # 画像（データを取った時刻が同じなら使い回す）
 
     async def cog_load(self):
         removed = await AX.delete_pending()  # 以前の「確認中」の受付（名前では見つからなかったもの）を片付ける
@@ -232,6 +356,7 @@ class ApexLinkCog(commands.Cog):
     async def cog_unload(self):
         self.refresher.cancel()
         await self.api.close()
+        await self.info.close()
 
     # ------------------------------------------------------------ 連携・ロール（ダッシュボードからも使う）
     async def link(self, user, text: str, platform: str) -> dict:
@@ -365,6 +490,74 @@ class ApexLinkCog(commands.Cog):
         rows = await self.guild_rows(interaction.guild)
         await interaction.response.send_message(embed=online_embed(rows, time.time()), view=OnlineRefreshView(self, ephemeral), ephemeral=ephemeral)
 
+    # ------------------------------------------------------------ 全体の情報（シーズン・サーバー・プレデター・ランク分布）
+    async def _image(self, name: str, render, *args) -> discord.File:
+        stamp = self.info.cache.get(name, (0, None))[0]
+        hit = self.images.get(name)
+        if not hit or hit[0] != stamp:
+            hit = (stamp, await asyncio.to_thread(render, *args))
+            self.images[name] = hit
+        return discord.File(io.BytesIO(hit[1]), filename=f"apex_{name}.png")
+
+    async def _info_reply(self, interaction: discord.Interaction, ephemeral: bool, build):
+        await interaction.response.defer(ephemeral=ephemeral, thinking=True)
+        try:
+            embed, file = await build()
+        except AI.InfoError as err:
+            return await interaction.followup.send(f"{e('cross')}{err}", ephemeral=True)
+        if file:
+            embed.set_image(url=f"attachment://{file.filename}")
+            await interaction.followup.send(embed=embed, file=file, ephemeral=ephemeral)
+        else:
+            await interaction.followup.send(embed=embed, ephemeral=ephemeral)
+
+    async def send_season(self, interaction: discord.Interaction, ephemeral: bool):
+        async def build():
+            return season_embed(await self.info.season(), time.time()), None
+        await self._info_reply(interaction, ephemeral, build)
+
+    async def send_servers(self, interaction: discord.Interaction, ephemeral: bool):
+        async def build():
+            return servers_embed(await self.info.servers()), None
+        await self._info_reply(interaction, ephemeral, build)
+
+    async def send_predator(self, interaction: discord.Interaction, ephemeral: bool):
+        async def build():
+            season = current = history = None
+            try:
+                season = await self.info.season()
+            except AI.InfoError:
+                pass
+            try:
+                current = await self.info.predator()
+            except AI.InfoError as err:
+                print(f"[ApexInfo] プレデターの今の値を取れませんでした: {err}")
+            try:
+                history = await self.info.history()
+            except AI.InfoError as err:
+                if current is None:
+                    raise
+                print(f"[ApexInfo] プレデターの記録を取れませんでした: {err}")
+            if current is None and history is None:
+                raise AI.InfoError("プレデターのボーダーを取れませんでした。少し時間をおいて試してください。")
+            file = None
+            if history:
+                start = _jst_date(season["start"]) if season else None
+                part = AI.history_since(history, start)
+                split_at = _jst_date(season["split_at"]) if season else None
+                file = await self._image("history", AC.render_predator, part["dates"], part["series"], split_at)
+            return predator_embed(current, history, season), file
+        await self._info_reply(interaction, ephemeral, build)
+
+    async def send_distribution(self, interaction: discord.Interaction, ephemeral: bool):
+        async def build():
+            dist = await self.info.distribution()
+            link = await AX.get_link(interaction.user.id)
+            mine = link["data"] if AX.is_linked(link) else None
+            file = await self._image("distribution", AC.render_distribution, dist["tiers"])
+            return distribution_embed(dist, mine), file
+        await self._info_reply(interaction, ephemeral, build)
+
     # ------------------------------------------------------------ コマンド
     @apex.command(name="link", description="Apex のアカウントを連携します（変更・解除もここから）")
     async def cmd_link(self, interaction: discord.Interaction):
@@ -384,6 +577,22 @@ class ApexLinkCog(commands.Cog):
     @apex.command(name="online", description="Apex を連携しているメンバーのオンライン状況を表示します")
     async def cmd_online(self, interaction: discord.Interaction):
         await self.send_online(interaction, ephemeral=False)
+
+    @apex.command(name="season", description="今の Apex のシーズン・スプリットと、終わる日を表示します")
+    async def cmd_season(self, interaction: discord.Interaction):
+        await self.send_season(interaction, ephemeral=False)
+
+    @apex.command(name="server", description="Apex のサーバー状況（地域ごと）を表示します")
+    async def cmd_server(self, interaction: discord.Interaction):
+        await self.send_servers(interaction, ephemeral=False)
+
+    @apex.command(name="predator", description="プレデターのボーダー RP（機種ごと）とその推移を表示します")
+    async def cmd_predator(self, interaction: discord.Interaction):
+        await self.send_predator(interaction, ephemeral=False)
+
+    @apex.command(name="ranks", description="Apex のランク分布（どのランクに何%いるか）を表示します")
+    async def cmd_ranks(self, interaction: discord.Interaction):
+        await self.send_distribution(interaction, ephemeral=False)
 
 
 async def setup(bot: commands.Bot):

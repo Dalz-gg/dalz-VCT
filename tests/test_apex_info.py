@@ -1,0 +1,178 @@
+"""Apex の全体の情報（economy/apex_info.py・economy/apex_charts.py・cogs/apex_link.py の画面）。
+
+数値はすべて架空のもの。通信はしない（ApexInfo._fetch を差し替える）。
+"""
+import asyncio
+import datetime
+import io
+import os
+import sys
+
+from PIL import Image
+
+sys.path.append(os.path.dirname(os.path.dirname(__file__)))
+
+from economy import apex_charts as AC
+from economy import apex_info as AI
+
+SEASON = {"info": {"season": 99, "title": "Test", "description": "desc", "split": 2,
+                   "data": {"tagline": "テストの標語", "url": "https://example.com/s99"}},
+          "dates": {"start": {"timestamp": 1000}, "split": {"timestamp": 5000},
+                    "end": {"timestamp": 11000, "rankedEnd": 10900}}}
+
+SERVERS = {
+    "Origin_login": {"Asia": {"Status": "UP", "ResponseTime": 40}, "EU-West": {"Status": "SLOW", "ResponseTime": 900}},
+    "EA_novafusion": {"Asia": {"Status": "DOWN"}, "US-East": {"Status": "UP"}},
+    "selfCoreTest": {"Status-website": {"Status": "UP"}},
+    "otherPlatforms": {"Playstation-Network": {"Status": "UP"}, "Xbox-Live": {"Status": "weird"}},
+}
+
+PREDATOR = {"RP": {"PC": {"val": 21000, "totalMastersAndPreds": 5000, "updateTimestamp": 1700000000},
+                   "PS4": {"val": 19000, "totalMastersAndPreds": 3000},
+                   "X1": {"val": 0}},
+            "AP": {}}
+
+DIST_HTML = "".join(
+    f'<div class="pfp-tier"><span class="pfp-tier__name">{name}</span>\n'
+    f'<span class="pfp-tier__pct">{pct}%</span>\n<span class="pfp-tier__count">{count} players</span></div>'
+    for name, pct, count in [("Rookie", "5.00", "500"), ("Bronze", "10.00", "1,000"), ("Silver", "20.00", "2,000"),
+                             ("Gold", "30.00", "3,000"), ("Platinum", "20.00", "2,000"), ("Diamond", "13.00", "1,300"),
+                             ("Master", "1.50", "150"), ("Apex Predator", "0.50", "50")]
+) + ('<h2>Rank distribution (Battle Royale)<span class="hint">Updated 01 Jan 2030, 12:00 UTC, 10,000 ranked players'
+     ' in the ALS database</span></h2><p>for Season 99 Split 2</p>')
+
+
+def test_parse_season_and_progress():
+    s = AI.parse_season(SEASON)
+    assert (s["number"], s["title"], s["split"], s["split_at"], s["ranked_end"]) == (99, "Test", 2, 5000, 10900)
+    assert s["tagline"] == "テストの標語" and s["url"] == "https://example.com/s99"
+    assert AI.season_progress(s, 6000) == 0.5
+    assert AI.season_progress(s, 0) == 0.0 and AI.season_progress(s, 99999) == 1.0
+
+
+def test_parse_servers_and_problems():
+    s = AI.parse_servers(SERVERS)
+    labels = [label for label, _ in s["services"]]
+    assert labels == ["EA ログイン", "EA のゲームサーバー"]
+    assert s["services"][0][1][0] == ("アジア", "UP", 40)  # アジアを先に
+    assert ("Xbox Live", "UNKNOWN") in s["platforms"]
+    problems = AI.server_problems(s)
+    assert problems == ["EA ログイン: 欧州西（遅い）", "EA のゲームサーバー: アジア（停止）"]
+
+
+def test_parse_predator():
+    p = AI.parse_predator(PREDATOR)
+    assert list(p) == ["PC", "PS4"]  # 0 の機種は出さない
+    assert p["PC"] == {"rp": 21000, "masters": 5000, "updated": 1700000000}
+
+
+def test_parse_history_years_and_gaps():
+    raw = [{"name": "Date", "data": ["12/30", "12/31", "01/01", "01/03"]},
+           {"name": "PC", "data": [100, 200, 300, 400]},
+           {"name": "Playstation", "data": [None, 150, 160, 170]},
+           {"name": "Unknown", "data": [1, 2, 3, 4]}]
+    h = AI.parse_history(raw, datetime.date(2030, 1, 4))
+    assert h["dates"] == [datetime.date(2029, 12, 30), datetime.date(2029, 12, 31),
+                          datetime.date(2030, 1, 1), datetime.date(2030, 1, 3)]
+    assert set(h["series"]) == {"PC", "PS4"}
+    assert h["series"]["PS4"][0] is None
+    part = AI.history_since(h, datetime.date(2030, 1, 1))
+    assert part["dates"][0] == datetime.date(2030, 1, 1) and part["series"]["PC"] == [300, 400]
+    assert AI.last_change(h["series"]["PC"]) == 100
+
+
+def test_parse_distribution_and_top_percent():
+    d = AI.parse_distribution(DIST_HTML)
+    assert [t["rank"] for t in d["tiers"]] == AI.RANKS
+    assert d["tiers"][3] == {"rank": "Gold", "pct": 30.0, "count": 3000}
+    assert d["players"] == 10000 and d["season"] == (99, 2)
+    assert d["updated"] == int(datetime.datetime(2030, 1, 1, 12, tzinfo=datetime.timezone.utc).timestamp())
+    assert AI.top_percent(d, "Diamond") == 15.0
+    assert AI.top_percent(d, "Unranked") is None
+
+
+def test_parse_errors():
+    for parse, bad in ((AI.parse_season, {}), (AI.parse_servers, {"Error": "x"}), (AI.parse_predator, {"RP": {}}),
+                       (AI.parse_distribution, "<html></html>")):
+        try:
+            parse(bad)
+        except AI.InfoError:
+            continue
+        raise AssertionError(parse.__name__)
+
+
+def test_charts_render_png():
+    d = AI.parse_distribution(DIST_HTML)
+    img = Image.open(io.BytesIO(AC.render_distribution(d["tiers"])))
+    assert img.size == (1200, 480)
+    dates = [datetime.date(2030, 1, 1) + datetime.timedelta(days=i) for i in range(30)]
+    series = {"PC": [15000 + i * 100 for i in range(30)], "PS4": [None] + [15000 + i * 50 for i in range(29)]}
+    img = Image.open(io.BytesIO(AC.render_predator(dates, series, datetime.date(2030, 1, 15))))
+    assert img.size == (1400, 800)
+    assert Image.open(io.BytesIO(AC.render_predator([], {}))).size == (1400, 800)  # データが無くても落ちない
+
+
+def test_cache_and_stale_fallback():
+    info = AI.ApexInfo(key="dummy")
+    now = [1000.0]
+    info.clock = lambda: now[0]
+    calls = []
+
+    async def fake_fetch(url, params=None, as_json=True):
+        calls.append(url)
+        if len(calls) >= 2:
+            raise AI.InfoError("落ちています")
+        return SEASON
+
+    info._fetch = fake_fetch
+
+    async def main():
+        a = await info.season()
+        b = await info.season()
+        assert a == b and len(calls) == 1  # 1時間は使い回す
+        now[0] += AI.TTL["season"] + 1
+        c = await info.season()  # 取り直しに失敗 → 前のデータ
+        assert c == a and len(calls) == 2
+        now[0] += AI.STALE_OK
+        try:
+            await info.season()
+        except AI.InfoError:
+            pass
+        else:
+            raise AssertionError("古すぎるデータは出さない")
+
+    asyncio.run(main())
+
+
+def test_servers_need_key():
+    info = AI.ApexInfo(key="")
+
+    async def main():
+        try:
+            await info.servers()
+        except AI.InfoError as err:
+            assert "APEX_API_KEY" in str(err)
+        else:
+            raise AssertionError
+
+    asyncio.run(main())
+
+
+def test_embeds_have_no_fields():
+    from cogs import apex_link as cog
+    season = AI.parse_season(SEASON)
+    embeds = [
+        cog.season_embed(season, 6000),
+        cog.servers_embed(AI.parse_servers(SERVERS)),
+        cog.predator_embed(AI.parse_predator(PREDATOR),
+                           {"dates": [datetime.date(2030, 1, 1)], "series": {"PC": [20800], "PS4": [19000]}}, season),
+        cog.predator_embed(None, {"dates": [datetime.date(2030, 1, 1)] * 2, "series": {"PC": [20000, 20500]}}, None),
+        cog.distribution_embed(AI.parse_distribution(DIST_HTML), {"rank_name": "Diamond", "rank_div": 2}),
+    ]
+    for em in embeds:
+        assert not em.fields and em.description
+    assert "50%" in embeds[0].description
+    assert "正常でないところ" in embeds[1].description and "apexlegendsstatus.com" in embeds[1].description
+    assert "21,000 RP" in embeds[2].description and "+200" in embeds[2].description and "5,000人" in embeds[2].description
+    assert "20,500 RP" in embeds[3].description and "+500" in embeds[3].description
+    assert "上位 15.0%" in embeds[4].description
