@@ -87,7 +87,7 @@ Discord サーバー ─┬─ BOT「VCT FAN JP」（このリポジトリ。Pyt
 | `community_sync.py` | サイトへコミュニティの集計を送る |
 | `valo.py` `newvalo.py` `vc_recruitment.py` など | VALORANT 戦績・募集・VC 関連 |
 | `apex.py` | Apex のマップローテーション（`/map` など。環境変数 `APEX_API_KEY` が必要） |
-| `apex_link.py` | Apex のアカウント連携・ランクロールの自動付与・サーバー内ランキング・オンライン状況、シーズン・サーバー状況・プレデターのボーダー・ランク分布（`/apex`、Apex 連携パネル）。全体の情報の取得は `economy/apex_info.py`（取ったものはしばらく使い回す）、画像は `economy/apex_charts.py`。データと API は `economy/apex_link.py`。`APEX_API_KEY` を使う。API の回数制限があるので、情報は少しずつ順番に取り直す |
+| `apex_link.py` | Apex のアカウント連携・ランクロールの自動付与・サーバー内ランキング・オンライン状況、シーズン・サーバー状況・プレデターのボーダー・ランク分布（`/apex`、Apex 連携パネル、全体の情報をまとめて 10 分ごとに書き換える固定の「Apex ボード」）。色の印・ランク・機種の絵は BOT のカスタム絵文字（`economy/emoji_art.py`）。全体の情報の取得は `economy/apex_info.py`（取ったものはしばらく使い回す）、画像は `economy/apex_charts.py`。データと API は `economy/apex_link.py`。`APEX_API_KEY` を使う。API の回数制限があるので、情報は少しずつ順番に取り直す |
 | `antispam.py` | 荒らし対策（連投・NGワード・招待リンク・レイドなど）。設定はダッシュボードの「荒らし対策」タブだけ（コマンドは無い） |
 
 ---
@@ -119,7 +119,7 @@ Discord サーバー ─┬─ BOT「VCT FAN JP」（このリポジトリ。Pyt
 - メンバーに見えるコマンドはなるべく増やさない。
 - 機能に属するコマンドを足したら `economy/features.py` の `COMMANDS` にも書く。自動の処理やパネルのボタンは `features.is_on` / `features.deny` で止める。
 - 絵文字は BOT のアプリ絵文字（`economy/emojis.py` の `e("名前")`）を使う。他のサーバーの絵文字 ID を直接書かない（BOT が変わると表示されない）。
-- 見た目は VALORANT 風（角を斜めに切った四角）。丸い「AI っぽい」UI やカラフルな絵文字は使わない。
+- 見た目は VALORANT 風（角を斜めに切った四角）。丸い「AI っぽい」UI やカラフルな絵文字は使わない。Discord のメッセージでも標準の絵文字（🟢🥇 など）は使わず、BOT のカスタム絵文字（`economy/emoji_art.py`、`e("キー")`）を使う。
 - マイページ（`web/static/me/`）はサイトのマイページと同じ見た目。`web/static/me/site/*.css` はサイト（Dalz-gg/VCT の `web/app/styles`）の写しなので、直接いじらず、色などは `me.css` で上書きする。ダッシュボードのマイページは青・水色が基調（サイトは赤）。
 - サイト用 API（`web/site_api.py`）の返す形を変えるときは、サイト側（Dalz-gg/VCT の `web/lib/bot/`）も合わせて直す必要がある。片方だけ変えない。
 
