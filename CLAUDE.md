@@ -30,6 +30,7 @@ VCT ファンの Discord コミュニティ用 BOT。サイト（Dalz-gg/VCT）�
 ## BOT の決まりごと
 - 埋め込み（Embed）に fields を使わない。description 1 つに見出しと Markdown で書く。
 - エラーは本人だけに見える（ephemeral）で返す。
+- Discord の標準のカラフルな絵文字（🟢🔴🥇🔎 など）は使わない。印やアイコンは BOT のカスタム絵文字（`economy/emoji_art.py` に描き、`e("キー")` / `pe("キー")` で使う）。
 - FP は買えない・お金に換えられない・現実の景品と交換できない。この前提を崩す機能は作らない。
 
 ## コミットしてはいけないもの

@@ -409,6 +409,7 @@ function settingsPage() {
       panelCard("level_panel", "levelup", "レベルの案内パネル", "XPの貯め方・レベルの目安・レベルアップ報酬の説明と、自分のレベルを確認できるボタンのパネルを、チャンネルの一番下に常に表示します。"),
       panelCard("achievement_panel", "trophy", "実績の案内パネル", "実績の種類・報酬・シークレット実績の説明と、自分の達成状況を見られるボタンのパネルを、チャンネルの一番下に常に表示します。"),
       panelCard("apex_panel", "crosshair", "Apex 連携パネル", "Apex のアカウント連携・自分の戦績・サーバー内ランキング・オンライン状況のボタンがあるパネルを、チャンネルの一番下に常に表示します。ランクロールは「BOTの設定 → Apexランクロール」で決めます。"),
+      panelCard("apex_board", "server", "Apex ボード", "シーズン・サーバー状況・プレデターのボーダーのまとめ（10分ごとに自動で更新）と、Apex のコマンドをボタンで使えるボードを、チャンネルの一番下に常に表示します。連携のボタンもあるので、連携パネルの代わりにも置けます（1つのチャンネルに置けるパネルは1つです）。"),
       panelsCard()),
     ...(state.data.vct_notify ? [vctNotifyCard()] : []),
     botSettingsCard(),
@@ -663,7 +664,7 @@ function panelsCard() {
         return res;
       });
     };
-    return el("div", { class: "list-row" }, icon({ intro_panel: "intro", wallet_panel: "points", level_panel: "levelup", achievement_panel: "trophy", apex_panel: "crosshair" }[p.kind] || "command"),
+    return el("div", { class: "list-row" }, icon({ intro_panel: "intro", wallet_panel: "points", level_panel: "levelup", achievement_panel: "trophy", apex_panel: "crosshair", apex_board: "server" }[p.kind] || "command"),
       el("div", { class: "grow" }, el("b", { text: p.label }), el("small", { text: channelName(p.channel_id) })), remove);
   });
   return card("list", "ピン止め中のパネル", "新しいメッセージが来るたびに一番下へ送り直しているパネルです。",

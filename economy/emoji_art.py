@@ -427,6 +427,106 @@ def _dot(color):
     return draw
 
 
+# ==========================================
+# Apex（ランクの印・機種・サーバー）。公式のマークは使わず、形と色で見分ける
+# ==========================================
+APEX_RANK_COLORS = {
+    "rookie": "#9AA0AA", "bronze": "#D08A4E", "silver": "#C9D1DC", "gold": "#FFC94A",
+    "platinum": "#6FE3EA", "diamond": "#4DA3FF", "master": "#B76CFF", "predator": "#FF4655",
+}
+APEX_PLATFORM_COLORS = {"pc": "#FF9F43", "ps": "#4D8DFF", "xbox": "#2ECC71", "switch": "#FF5A5F"}
+
+
+def _hexagon(p, rad, fill=WHITE, cy=0.0):
+    p.poly(*[(rad * math.cos(math.radians(a)), cy + rad * math.sin(math.radians(a))) for a in range(-90, 270, 60)], fill=fill)
+
+
+def _chevron(p, y, w=0.46, h=0.22):
+    p.poly((-w, y), (0, y + h), (w, y), (w, y + 0.16), (0, y + h + 0.16), (-w, y + 0.16), fill=HOLE)
+
+
+def _apex_rank(tier):
+    """ランクの印: ルーキーは枠だけ、ブロンズ〜ゴールドは山形の本数、プラチナ・ダイヤは宝石、マスターは星、プレデターは爪あと"""
+    def draw(p):
+        if tier == "rookie":
+            _hexagon(p, 0.98)
+            _hexagon(p, 0.62, fill=HOLE)
+            return
+        if tier in ("platinum", "diamond"):
+            p.poly((-0.5, -0.86), (0.5, -0.86), (0.98, -0.3), (0, 0.98), (-0.98, -0.3))
+            p.poly((-0.66, -0.3), (0.66, -0.3), (0.66, -0.16), (-0.66, -0.16), fill=HOLE)
+            if tier == "diamond":
+                p.poly((0, -0.02), (0.26, 0.08), (0, 0.5), (-0.26, 0.08), fill=HOLE)
+            return
+        _hexagon(p, 0.98)
+        if tier == "master":
+            pts = []
+            for i in range(10):
+                rad = 0.56 if i % 2 == 0 else 0.24
+                a = math.radians(-90 + i * 36)
+                pts.append((rad * math.cos(a), 0.04 + rad * math.sin(a)))
+            p.poly(*pts, fill=HOLE)
+            return
+        if tier == "predator":
+            for x in (-0.36, 0, 0.36):
+                p.poly((x - 0.06, -0.62), (x + 0.1, -0.62), (x + 0.04, 0.66), (x - 0.1, 0.4), fill=HOLE)
+            return
+        count = {"bronze": 1, "silver": 2, "gold": 3}[tier]
+        top = {1: -0.18, 2: -0.36, 3: -0.54}[count]
+        for i in range(count):
+            _chevron(p, top + i * 0.36)
+    return draw
+
+
+def _platform(kind):
+    """機種: PC はモニター、ゲーム機はコントローラー、Switch は左右に分かれた形"""
+    def draw(p):
+        if kind == "pc":
+            p.rect(-0.98, -0.78, 0.98, 0.44, 0.12)
+            p.rect(-0.8, -0.6, 0.8, 0.26, 0.04, fill=HOLE)
+            p.poly((-0.16, 0.44), (0.16, 0.44), (0.24, 0.78), (-0.24, 0.78))
+            p.rect(-0.52, 0.72, 0.52, 0.9, 0.08)
+        elif kind == "switch":
+            p.rect(-0.98, -0.82, -0.12, 0.82, 0.42)
+            p.rect(0.12, -0.82, 0.98, 0.82, 0.42)
+            p.dot(-0.55, -0.3, 0.17, fill=HOLE)
+            p.dot(0.55, 0.3, 0.17, fill=HOLE)
+        else:
+            _gamepad(p)
+            if kind == "ps":
+                p.rect(-0.1, -0.36, 0.1, -0.2, 0.04, fill=HOLE)
+            else:
+                p.dot(0, -0.24, 0.12, fill=HOLE)
+    return draw
+
+
+def _status(mark):
+    """状態の印: 丸の中に記号をくり抜く（色だけでなく形でも見分けられる）"""
+    def draw(p):
+        p.dot(0, 0, 0.92)
+        if mark == "ok":
+            p.line((-0.4, 0.02), (-0.1, 0.32), (0.42, -0.26), fill=HOLE)
+        elif mark == "slow":
+            p.line((0, -0.46), (0, 0.08), fill=HOLE)
+            p.dot(0, 0.42, 0.1, fill=HOLE)
+        elif mark == "down":
+            p.line((-0.32, -0.32), (0.32, 0.32), fill=HOLE)
+            p.line((-0.32, 0.32), (0.32, -0.32), fill=HOLE)
+        elif mark == "unknown":
+            p.line((-0.4, 0), (0.4, 0), fill=HOLE)
+        elif mark == "live":
+            p.dot(0, 0, 0.36, fill=HOLE)
+            p.dot(0, 0, 0.22)
+    return draw
+
+
+def _server(p):  # サーバー（ラック）
+    for y in (-0.86, -0.26, 0.34):
+        p.rect(-0.9, y, 0.9, y + 0.5, 0.12)
+        p.dot(0.58, y + 0.25, 0.09, fill=HOLE)
+        p.rect(-0.66, y + 0.19, 0.12, y + 0.31, 0.04, fill=HOLE)
+
+
 VCT_MARK = os.path.join(config.DATA_DIR, "images", "vct_mark.png")  # VCTのマーク（白がマークの形）
 
 
@@ -568,6 +668,18 @@ ICONS = {
     "dot_red": (_dot(RED), RED),
     "dot_blue": (_dot(BLUE), BLUE),
     "dot_green": (_dot(GREEN), GREEN),
+    "dot_yellow": (_dot(YELLOW), YELLOW),
+    "dot_gray": (_dot(GRAY), GRAY),
+    "server": (_server, BLUE),
+    "st_ok": (_status("ok"), GREEN),
+    "st_slow": (_status("slow"), YELLOW),
+    "st_down": (_status("down"), RED),
+    "st_unknown": (_status("unknown"), GRAY),
+    "st_play": (_status("live"), GREEN),
+    "st_lobby": (_status("live"), YELLOW),
+    "st_off": (_status("unknown"), GRAY),
+    **{f"rank_{t}": (_apex_rank(t), c) for t, c in APEX_RANK_COLORS.items()},
+    **{f"plat_{k}": (_platform(k), c) for k, c in APEX_PLATFORM_COLORS.items()},
     # 実績カテゴリー（cat_<カテゴリーキー>）。カテゴリーの色で描く
     **{f"cat_{c.key}": (_badge(c.icon), c.color) for c in CATEGORIES},
 }

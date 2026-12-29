@@ -104,12 +104,12 @@ def test_parse_errors():
 def test_charts_render_png():
     d = AI.parse_distribution(DIST_HTML)
     img = Image.open(io.BytesIO(AC.render_distribution(d["tiers"])))
-    assert img.size == (1200, 480)
+    assert img.size == (1000, 560)
     dates = [datetime.date(2030, 1, 1) + datetime.timedelta(days=i) for i in range(30)]
     series = {"PC": [15000 + i * 100 for i in range(30)], "PS4": [None] + [15000 + i * 50 for i in range(29)]}
     img = Image.open(io.BytesIO(AC.render_predator(dates, series, datetime.date(2030, 1, 15))))
-    assert img.size == (1400, 800)
-    assert Image.open(io.BytesIO(AC.render_predator([], {}))).size == (1400, 800)  # データが無くても落ちない
+    assert img.size == (1000, 720)
+    assert Image.open(io.BytesIO(AC.render_predator([], {}))).size == (1000, 720)  # データが無くても落ちない
 
 
 def test_cache_and_stale_fallback():
@@ -171,8 +171,38 @@ def test_embeds_have_no_fields():
     ]
     for em in embeds:
         assert not em.fields and em.description
-    assert "50%" in embeds[0].description
-    assert "正常でないところ" in embeds[1].description and "apexlegendsstatus.com" in embeds[1].description
+    assert "あと" in embeds[0].description and "日程" in embeds[0].description
+    assert "2 か所" in embeds[1].description and "アジアが停止" in embeds[1].description
+    assert "apexlegendsstatus.com" in embeds[1].description
     assert "21,000 RP" in embeds[2].description and "+200" in embeds[2].description and "5,000人" in embeds[2].description
     assert "20,500 RP" in embeds[3].description and "+500" in embeds[3].description
     assert "上位 15.0%" in embeds[4].description
+
+
+def test_board_and_season_card():
+    from cogs import apex_link as cog
+    season = AI.parse_season(SEASON)
+    rows = cog.predator_rows(AI.parse_predator(PREDATOR), None)
+    em = cog.board_embed(season, AI.parse_servers(SERVERS), rows, 6000)
+    assert not em.fields and "APEX BOARD" in em.description and "21,000" in em.description
+    assert "2 か所" in em.description and "apexlegendsstatus.com" in em.description
+    empty = cog.board_embed(None, None, None, 6000)
+    assert empty.description.count("取れませんでした") == 3
+    img = Image.open(io.BytesIO(AC.render_season(season, 6000)))
+    assert img.size == (900, 420)
+
+
+def test_no_default_emoji_in_apex_screens():
+    import re
+    path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "cogs", "apex_link.py")
+    text = open(path, encoding="utf-8").read()
+    assert not re.search("[\U0001F300-\U0001FAFF\u2600-\u27BF]", text)
+
+
+def test_apex_icons_render():
+    from economy.emoji_art import ICONS, render_icon
+    from cogs import apex_link as cog
+    keys = {*cog.STATUS_ICON.values(), *cog.SERVER_ICON.values(), *cog.RANK_ICON.values(), *cog.PLATFORM_ICON.values(), "server"}
+    for key in keys:
+        assert key in ICONS
+        assert Image.open(io.BytesIO(render_icon(key))).size == (128, 128)

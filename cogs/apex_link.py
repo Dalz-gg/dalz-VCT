@@ -1,5 +1,5 @@
 """Apex Legends のアカウント連携・ランクロールの自動付与・サーバー内ランキング・オンライン状況、
-シーズン・サーバー状況・プレデターのボーダー・ランク分布（全体の情報。データは economy/apex_info.py、画像は economy/apex_charts.py）。
+シーズン・サーバー状況・プレデターのボーダー・ランク分布（全体の情報。チャンネルに固定する「Apex ボード」にもまとめる。データは economy/apex_info.py、画像は economy/apex_charts.py）。
 
 - 連携: パネルの「連携・変更」か /apex link。機種を選んで、プレイヤー名を入れる（自己申告）
 - ランクロール: ダッシュボードの「BOT設定 → Apexランクロール」で決めたロールを、ランクに合わせて付け替える
@@ -20,7 +20,7 @@ from economy import apex_charts as AC
 from economy import apex_info as AI
 from economy import apex_link as AX
 from economy import features, settings
-from economy.emojis import e, pe
+from economy.emojis import e, pe, set_emojis
 from economy.sticky import sticky_panel
 
 COLOR = 0xDA292A          # Apex の赤
@@ -28,8 +28,14 @@ REFRESH_TICK = 20         # 秒ごとに 1 人ずつ取り直す
 MANUAL_REFRESH_COOLDOWN = 60
 MANUAL_REFRESH_MAX = 5
 RANKING_SIZE = 15
-STATUS_DOT = {"playing": "🟢", "lobby": "🟡", "offline": "⚫"}
-SERVER_DOT = {"UP": "🟢", "SLOW": "🟡", "DOWN": "🔴", "OVERLOADED": "🔴", "UNKNOWN": "⚫"}
+BOARD_REFRESH_MINUTES = 10  # 固定ボードの中身を書き換える間隔
+# 色の印はすべて BOT のカスタム絵文字（economy/emoji_art.py）。Discord の標準の絵文字は使わない
+STATUS_ICON = {"playing": "st_play", "lobby": "st_lobby", "offline": "st_off"}
+SERVER_ICON = {"UP": "st_ok", "SLOW": "st_slow", "DOWN": "st_down", "OVERLOADED": "st_down", "UNKNOWN": "st_unknown"}
+SERVER_WORST = ("DOWN", "OVERLOADED", "SLOW", "UNKNOWN", "UP")  # 悪い順
+RANK_ICON = {"Rookie": "rank_rookie", "Bronze": "rank_bronze", "Silver": "rank_silver", "Gold": "rank_gold",
+             "Platinum": "rank_platinum", "Diamond": "rank_diamond", "Master": "rank_master", "Apex Predator": "rank_predator"}
+PLATFORM_ICON = {"PC": "plat_pc", "PS4": "plat_ps", "X1": "plat_xbox", "SWITCH": "plat_switch"}
 UID_GUIDE = (
     "### UID（番号）の調べ方\n"
     "1. 下の「UID を調べる」を押して、apexlegendsstatus.com を開く\n"
@@ -45,21 +51,29 @@ def guide_embed(note: str = "") -> discord.Embed:
 
 
 def site_button() -> discord.ui.Button:
-    return discord.ui.Button(label="UID を調べる（apexlegendsstatus.com）", url=AX.SITE_URL, emoji="🔎")
+    return discord.ui.Button(label="UID を調べる（apexlegendsstatus.com）", url=AX.SITE_URL, emoji=pe("eye"))
+
+
+def rank_icon(rank_name: str | None) -> str:
+    return e(RANK_ICON[rank_name]) if rank_name in RANK_ICON else ""
 
 
 def stats_embed(member: discord.abc.User, link: dict, now: float) -> discord.Embed:
     d = link["data"]
     st = AX.status(d)
+    state = AX.STATUS_JA[st] + (f"（{d['state_text']}）" if d.get("state_text") and st != "offline" else "")
     lines = [
         f"## {e('crosshair')}{d.get('name') or link['player']}",
-        f"-# {AX.PLATFORMS.get(link['platform'], link['platform'])} ・ {member.mention} の Apex アカウント",
+        f"-# {e(PLATFORM_ICON.get(link['platform'], 'gamepad'))}{AX.PLATFORMS.get(link['platform'], link['platform'])} ・ {member.mention}",
         "",
-        f"### {AX.rank_label(d)}　{d.get('rank_score', 0):,} RP",
-        f"レベル **{d.get('level', 0):,}**" + (f" ・ よく使うレジェンド **{d['legend']}**" if d.get("legend") else ""),
-        f"{STATUS_DOT[st]} {AX.STATUS_JA[st]}" + (f"（{d['state_text']}）" if d.get("state_text") and st != "offline" else ""),
-        f"-# {AX.ago(link.get('fetched_at'), now)}の情報",
+        f"### {rank_icon(d.get('rank_name'))}{AX.rank_label(d)}",
+        f"**{d.get('rank_score', 0):,} RP**",
+        "",
+        f"{e('levelup')}レベル **{d.get('level', 0):,}**",
     ]
+    if d.get("legend"):
+        lines.append(f"{e('users')}よく使うレジェンド **{d['legend']}**")
+    lines += [f"{e(STATUS_ICON[st])}{state}", "", f"-# {AX.ago(link.get('fetched_at'), now)}の情報"]
     embed = discord.Embed(description="\n".join(lines), color=COLOR)
     if d.get("rank_img"):
         embed.set_thumbnail(url=d["rank_img"])
@@ -67,15 +81,16 @@ def stats_embed(member: discord.abc.User, link: dict, now: float) -> discord.Emb
 
 
 def ranking_embed(guild: discord.Guild, rows: list[dict], by: str) -> discord.Embed:
-    title = "レベル" if by == "level" else "ランクポイント（RP）"
-    lines = [f"## {e('trophy')}Apex ランキング: {title}", f"-# このサーバーで Apex を連携している {len(rows)}人", ""]
+    title = "レベル" if by == "level" else "ランクポイント"
+    lines = [f"## {e('trophy')}Apex ランキング", f"-# {title}順 ・ このサーバーで連携している {len(rows)}人", ""]
     if not rows:
         lines.append("まだ誰も連携していません。Apex 連携パネルの「連携・変更」から登録できます。")
     for i, r in enumerate(AX.sort_ranking(rows, by)[:RANKING_SIZE], 1):
         d = r["data"]
-        medal = {1: "🥇", 2: "🥈", 3: "🥉"}.get(i, f"`#{i}`")
+        place = e(f"medal{i}") if i <= 3 else f"`{i:>2}`"
         value = f"Lv.{d.get('level', 0):,}" if by == "level" else f"{d.get('rank_score', 0):,} RP"
-        lines.append(f"{medal} <@{r['user_id']}> **{value}** ・ {AX.rank_label(d)}")
+        lines.append(f"{place} <@{r['user_id']}>　**{value}**")
+        lines.append(f"-# {rank_icon(d.get('rank_name'))}{AX.rank_label(d)}")
     return discord.Embed(description="\n".join(lines), color=COLOR)
 
 
@@ -83,18 +98,18 @@ def online_embed(rows: list[dict], now: float) -> discord.Embed:
     groups = {"playing": [], "lobby": [], "offline": []}
     for r in rows:
         groups[AX.status(r["data"])].append(r)
-    lines = [f"## {e('users')}Apex のオンライン状況", "-# 連携している人の、最後に取った情報です（オンラインの人は約10分ごとに更新）", ""]
+    lines = [f"## {e('users')}Apex のオンライン状況", "-# 連携している人の、最後に取った情報（オンラインの人は約10分ごとに更新）"]
     for key in ("playing", "lobby"):
         items = sorted(groups[key], key=lambda r: -(r.get("fetched_at") or 0))
-        lines.append(f"### {STATUS_DOT[key]} {AX.STATUS_JA[key]}（{len(items)}人）")
+        lines += ["", f"### {e(STATUS_ICON[key])}{AX.STATUS_JA[key]}　{len(items)}人"]
         if not items:
             lines.append("-# いません")
         for r in items[:20]:
             d = r["data"]
             extra = f" ・ {d['legend']}" if d.get("legend") else ""
-            lines.append(f"<@{r['user_id']}> {AX.rank_label(d)}{extra}（{AX.ago(r.get('fetched_at'), now)}）")
-        lines.append("")
-    lines.append(f"{STATUS_DOT['offline']} オフライン {len(groups['offline'])}人")
+            lines.append(f"<@{r['user_id']}>")
+            lines.append(f"-# {rank_icon(d.get('rank_name'))}{AX.rank_label(d)}{extra} ・ {AX.ago(r.get('fetched_at'), now)}")
+    lines += ["", f"{e(STATUS_ICON['offline'])}オフライン　{len(groups['offline'])}人"]
     return discord.Embed(description="\n".join(lines), color=COLOR)
 
 
@@ -103,92 +118,159 @@ def _jst_date(ts: int | None) -> datetime.date | None:
     return datetime.datetime.fromtimestamp(ts, AI.JST).date() if ts else None
 
 
-def progress_bar(ratio: float, width: int = 16) -> str:
-    filled = round(ratio * width)
-    return "█" * filled + "░" * (width - filled)
+def days_left(ts: int, now: float) -> int:
+    return max(0, int((ts - now) // 86400))
 
 
 def season_embed(season: dict, now: float) -> discord.Embed:
+    end = season["ranked_end"] or season["end"]
     lines = [f"## {e('calendar')}シーズン{season['number']}「{season['title']}」"]
     if season["tagline"]:
         lines.append(f"-# {season['tagline']}")
-    lines += ["", f"### ランク: スプリット {season['split']}", f"**シーズン開始** <t:{season['start']}:D>"]
+    lines += ["", f"**ランク スプリット {season['split']}** 開催中",
+              f"ランク終了まで **あと {days_left(end, now)} 日**", "", "### 日程"]
+    events = [("シーズン開始", season["start"], "D")]
     if season["split_at"]:
-        when = f"<t:{season['split_at']}:D>" + (f"（<t:{season['split_at']}:R>）" if season["split_at"] > now else "")
-        lines.append(f"**スプリット2開始** {when}")
+        events.append(("スプリット2開始", season["split_at"], "D"))
     if season["ranked_end"]:
-        lines.append(f"**ランク終了** <t:{season['ranked_end']}:f>（<t:{season['ranked_end']}:R>）")
-    lines.append(f"**シーズン終了** <t:{season['end']}:f>（<t:{season['end']}:R>）")
-    ratio = AI.season_progress(season, now)
-    lines += ["", f"`{progress_bar(ratio)}` {round(ratio * 100)}%（シーズンの進み具合）"]
+        events.append(("ランク終了", season["ranked_end"], "f"))
+    events.append(("シーズン終了", season["end"], "f"))
+    for name, ts, style in events:
+        done = ts <= now
+        lines.append(f"{e('check' if done else 'clock')}**{name}**")
+        lines.append(f"-# <t:{ts}:{style}>" + ("" if done else f" ・ <t:{ts}:R>"))
+    lines.append("")
     if season["url"]:
         lines.append(f"-# [公式サイトで見る]({season['url']})")
     lines.append("-# データ: Jumpmaster（api.jumpmaster.xyz）")
     return discord.Embed(description="\n".join(lines), color=COLOR)
 
 
+def _worst(statuses) -> str:
+    statuses = list(statuses) or ["UNKNOWN"]
+    return min(statuses, key=lambda st: SERVER_WORST.index(st) if st in SERVER_WORST else 3)
+
+
+def service_summary(regions: list) -> str:
+    """サービス 1 つの説明（正常でない地域だけを書く）"""
+    bad = [(name, st) for name, st, _ in regions if st != "UP"]
+    if not bad:
+        asia = next((ms for name, st, ms in regions if name == "アジア" and ms and ms > 0), None)
+        return "すべての地域で正常" + (f" ・ アジア {asia}ms" if asia else "")
+    text = "、".join(f"{name}が{AI.STATUS_JA.get(st, '不明')}" for name, st in bad[:4])
+    return text + (" ほか" if len(bad) > 4 else "") + (" ・ ほかは正常" if len(bad) < len(regions) else "")
+
+
 def servers_embed(servers: dict) -> discord.Embed:
     problems = AI.server_problems(servers)
-    lines = [f"## {e('globe')}Apex のサーバー状況"]
+    lines = [f"## {e('server')}Apex のサーバー状況"]
     if problems:
-        lines.append(f"{e('alert')}**正常でないところがあります**")
-        lines += [f"- {p}" for p in problems]
+        lines.append(f"> {e('alert')}**正常でないところが {len(problems)} か所あります**")
     else:
-        lines.append("今のところ、問題は見つかっていません。")
+        lines.append(f"> {e('st_ok')}**すべて正常に動いています**")
+    lines += ["", "### サービス"]
     for label, regions in servers["services"]:
-        lines += ["", f"### {label}", "　".join(f"{SERVER_DOT[st]}{name}" for name, st, _ in regions)]
+        lines.append(f"{e(SERVER_ICON[_worst(st for _, st, _ in regions)])}**{label}**")
+        lines.append(f"-# {service_summary(regions)}")
     if servers["platforms"]:
-        lines += ["", "### 機種のネットワーク", "　".join(f"{SERVER_DOT[st]}{name}" for name, st in servers["platforms"])]
-    lines += ["", "-# 🟢正常　🟡遅い　🔴停止・混雑　⚫不明 ・ 約3分ごとに更新",
-              f"-# {AI.CREDIT}"]
+        lines += ["", "### 機種のネットワーク"]
+        for name, st in servers["platforms"]:
+            lines.append(f"{e(SERVER_ICON[st])}**{name}**　{AI.STATUS_JA.get(st, '不明')}")
+    lines += ["", f"-# {e('st_ok')}正常　{e('st_slow')}遅い　{e('st_down')}停止・混雑　{e('st_unknown')}不明",
+              f"-# 約3分ごとに更新 ・ {AI.CREDIT}"]
     return discord.Embed(description="\n".join(lines), color=COLOR)
 
 
-def predator_embed(current: dict | None, history: dict | None, season: dict | None) -> discord.Embed:
-    lines = [f"## {e('trophy')}プレデターのボーダー"]
-    head = f"シーズン{season['number']} スプリット{season['split']} ・ " if season else ""
-    lines.append(f"-# {head}バトルロイヤルのランク ・ 機種ごとの上位750人に入るのに必要な RP")
-    lines.append("")
+def predator_rows(current: dict | None, history: dict | None) -> list[dict]:
+    """機種ごとの {code, rp, diff, masters}（今の値が無ければ記録の最後の日）"""
     series = (history or {}).get("series", {})
+    rows = []
     for code in AI.PLATFORM_ORDER:
         values = [v for v in series.get(code, []) if v is not None]
         now_rp = (current or {}).get(code, {}).get("rp") or (values[-1] if values else None)
         if not now_rp:
             continue
-        diff = ""
         if current and code in current:
             base = values[-1] if values else None   # 記録のいちばん新しい日（前日）との差
         else:
             base = values[-2] if len(values) >= 2 else None
-        if base is not None and now_rp != base:
-            diff = f"（24時間で {'+' if now_rp > base else ''}{now_rp - base:,}）"
-        masters = (current or {}).get(code, {}).get("masters")
-        extra = f" ・ マスター以上 {masters:,}人" if masters else ""
-        lines.append(f"**{AI.PLATFORM_NAMES[code]}**　**{now_rp:,} RP**{diff}{extra}")
+        rows.append({"code": code, "rp": now_rp, "diff": now_rp - base if base is not None else None,
+                     "masters": (current or {}).get(code, {}).get("masters")})
+    return rows
+
+
+def predator_embed(current: dict | None, history: dict | None, season: dict | None) -> discord.Embed:
+    lines = [f"## {e('rank_predator')}プレデターのボーダー"]
+    head = f"シーズン{season['number']} スプリット{season['split']} ・ " if season else ""
+    lines.append(f"-# {head}機種ごとに、上位750人に入るのに必要な RP")
+    for row in predator_rows(current, history):
+        sub = []
+        if row["diff"]:
+            sub.append(f"24時間で {'+' if row['diff'] > 0 else ''}{row['diff']:,}")
+        if row["masters"]:
+            sub.append(f"マスター以上 {row['masters']:,}人")
+        lines += ["", f"{e(PLATFORM_ICON[row['code']])}**{AI.PLATFORM_NAMES[row['code']]}**　**{row['rp']:,} RP**"]
+        if sub:
+            lines.append("-# " + " ・ ".join(sub))
+    lines.append("")
     updated = [p["updated"] for p in (current or {}).values() if p.get("updated")]
     if updated:
         lines.append(f"-# 更新 <t:{max(updated)}:R>")
     elif history:
         lines.append("-# 今の値を取れなかったため、前日までの記録を出しています")
     lines.append(f"-# グラフは日ごとの記録 ・ {AI.CREDIT}")
-    embed = discord.Embed(description="\n".join(lines), color=COLOR)
-    return embed
+    return discord.Embed(description="\n".join(lines), color=COLOR)
 
 
 def distribution_embed(dist: dict, mine: dict | None = None) -> discord.Embed:
     season = f"シーズン{dist['season'][0]} スプリット{dist['season'][1]} ・ " if dist.get("season") else ""
-    lines = [f"## {e('chart')}ランク分布（バトルロイヤル）",
-             f"-# {season}apexlegendsstatus.com に記録がある {dist['players']:,}人", ""]
+    lines = [f"## {e('chart')}ランク分布",
+             f"-# バトルロイヤル ・ {season}{dist['players']:,}人の記録"]
+    if mine and mine.get("rank_name") in AI.RANKS:
+        lines += ["", f"> {rank_icon(mine['rank_name'])}あなたは **{AX.rank_label(mine)}** ・ **上位 {AI.top_percent(dist, mine['rank_name'])}%**"]
+    lines.append("")
     for t in reversed(dist["tiers"]):
         ja = AX.RANK_JA.get(t["rank"], t["rank"])
-        top = AI.top_percent(dist, t["rank"])
-        upper = f"　（{ja}以上で上位 {top}%）" if t["rank"] not in ("Apex Predator", "Rookie") else ""
-        lines.append(f"**{ja}**　{t['pct']:.1f}%　{t['count']:,}人{upper}")
-    if mine and mine.get("rank_name") in AI.RANKS:
-        lines += ["", f"あなた（{AX.rank_label(mine)}）は **上位 {AI.top_percent(dist, mine['rank_name'])}%** です"]
+        lines.append(f"{rank_icon(t['rank'])}**{ja}**　**{t['pct']:.1f}%**")
+        sub = f"{t['count']:,}人"
+        if t["rank"] not in ("Apex Predator", "Rookie"):
+            sub += f" ・ {ja}以上で上位 {AI.top_percent(dist, t['rank'])}%"
+        lines.append(f"-# {sub}")
+    lines.append("")
     if dist.get("updated"):
         lines.append(f"-# 更新 <t:{dist['updated']}:R>")
     lines.append(f"-# {AI.CREDIT}")
+    return discord.Embed(description="\n".join(lines), color=COLOR)
+
+
+def board_embed(season: dict | None, servers: dict | None, predator: list[dict] | None, now: float) -> discord.Embed:
+    """Apex ボード（チャンネルに固定する、全体の情報のまとめ）"""
+    lines = [f"## {e('crosshair')}APEX BOARD", "-# 下のボタンを押すと、あなただけに詳しく表示されます", ""]
+    if season:
+        end = season["ranked_end"] or season["end"]
+        lines.append(f"{e('calendar')}**シーズン{season['number']}「{season['title']}」**")
+        lines.append(f"-# ランク スプリット {season['split']} ・ ランク終了まで あと {days_left(end, now)} 日")
+    else:
+        lines += [f"{e('calendar')}**シーズン**", "-# 今は取れませんでした"]
+    lines.append("")
+    if servers:
+        problems = AI.server_problems(servers)
+        if problems:
+            worst = _worst([st for _, regions in servers["services"] for _, st, _ in regions] + [st for _, st in servers["platforms"]])
+            lines.append(f"{e(SERVER_ICON[worst])}**サーバー**　正常でないところが {len(problems)} か所")
+            lines += [f"-# {p}" for p in problems[:3]]
+        else:
+            lines.append(f"{e('st_ok')}**サーバー**　すべて正常")
+    else:
+        lines.append(f"{e('st_unknown')}**サーバー**　今は取れませんでした")
+    lines.append("")
+    lines.append(f"{e('rank_predator')}**プレデターのボーダー**")
+    if predator:
+        cells = [f"{e(PLATFORM_ICON[r['code']])}`{r['rp']:,}`" for r in predator]
+        lines += ["　".join(cells[i:i + 2]) for i in range(0, len(cells), 2)]
+    else:
+        lines.append("-# 今は取れませんでした")
+    lines += ["", f"-# {BOARD_REFRESH_MINUTES}分ごとに自動で更新 ・ 最終更新 <t:{int(now)}:R>", f"-# {AI.CREDIT}"]
     return discord.Embed(description="\n".join(lines), color=COLOR)
 
 
@@ -200,8 +282,7 @@ def panel_embed() -> discord.Embed:
         "連携には Apex の **UID（番号）** を使います。最初の 1 回だけ調べれば、あとは全部自動です。\n\n"
         f"{UID_GUIDE}\n\n"
         f"-# 対応機種: {platforms}\n"
-        "-# ランク・レベル・オンライン状況は、少しずつ自動で更新されます\n"
-        "-# 下の段のボタンで、シーズン・サーバー状況・プレデターのボーダー・ランク分布も見られます（連携しなくても使えます）"
+        "-# ランク・レベル・オンライン状況は、少しずつ自動で更新されます"
     ), color=COLOR)
 
 
@@ -268,10 +349,6 @@ class ApexPanelView(discord.ui.View):
         self.stats_btn.emoji = pe("crosshair")
         self.ranking_btn.emoji = pe("trophy")
         self.online_btn.emoji = pe("users")
-        self.season_btn.emoji = pe("calendar")
-        self.servers_btn.emoji = pe("globe")
-        self.predator_btn.emoji = pe("trophy")
-        self.dist_btn.emoji = pe("chart")
         self.add_item(site_button())  # UID を調べるサイト（リンクのボタンなので、再起動しても使える）
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
@@ -296,11 +373,47 @@ class ApexPanelView(discord.ui.View):
     async def online_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self.cog(interaction).send_online(interaction, ephemeral=True)
 
+
+@sticky_panel("apex_panel", "Apex 連携パネル")
+async def build_panel(bot, channel):
+    return {"embed": panel_embed(), "view": ApexPanelView()}
+
+
+class ApexBoardView(discord.ui.View):
+    """Apex ボードのボタン（結果は押した人だけに出す）。全体の情報の 4 つは、以前の連携パネルと同じ custom_id"""
+
+    def __init__(self):
+        super().__init__(timeout=None)
+        set_emojis(self, stats_btn="crosshair", ranking_btn="trophy", online_btn="users", link_btn="link",
+                   season_btn="calendar", servers_btn="server", predator_btn="rank_predator", dist_btn="chart")
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return not await features.deny(interaction, "apex")
+
+    def cog(self, interaction) -> "ApexLinkCog":
+        return interaction.client.get_cog("ApexLinkCog")
+
+    @discord.ui.button(label="自分の戦績", style=discord.ButtonStyle.secondary, custom_id="apex_board:stats")
+    async def stats_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.cog(interaction).send_stats(interaction, interaction.user, ephemeral=True)
+
+    @discord.ui.button(label="ランキング", style=discord.ButtonStyle.secondary, custom_id="apex_board:ranking")
+    async def ranking_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.cog(interaction).send_ranking(interaction, "rp", ephemeral=True)
+
+    @discord.ui.button(label="オンライン", style=discord.ButtonStyle.secondary, custom_id="apex_board:online")
+    async def online_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.cog(interaction).send_online(interaction, ephemeral=True)
+
+    @discord.ui.button(label="連携", style=discord.ButtonStyle.danger, custom_id="apex_board:link")
+    async def link_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.cog(interaction).open_link(interaction)
+
     @discord.ui.button(label="シーズン", style=discord.ButtonStyle.secondary, custom_id="apex_panel:season", row=1)
     async def season_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self.cog(interaction).send_season(interaction, ephemeral=True)
 
-    @discord.ui.button(label="サーバー状況", style=discord.ButtonStyle.secondary, custom_id="apex_panel:servers", row=1)
+    @discord.ui.button(label="サーバー", style=discord.ButtonStyle.secondary, custom_id="apex_panel:servers", row=1)
     async def servers_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self.cog(interaction).send_servers(interaction, ephemeral=True)
 
@@ -313,9 +426,11 @@ class ApexPanelView(discord.ui.View):
         await self.cog(interaction).send_distribution(interaction, ephemeral=True)
 
 
-@sticky_panel("apex_panel", "Apex 連携パネル")
-async def build_panel(bot, channel):
-    return {"embed": panel_embed(), "view": ApexPanelView()}
+@sticky_panel("apex_board", "Apex ボード")
+async def build_board(bot, channel):
+    cog = bot.get_cog("ApexLinkCog")
+    embed = await cog.board() if cog else board_embed(None, None, None, time.time())
+    return {"embed": embed, "view": ApexBoardView()}
 
 
 class OnlineRefreshView(discord.ui.View):
@@ -352,9 +467,11 @@ class ApexLinkCog(commands.Cog):
         if removed:
             print(f"[ApexLink] 確認中のままだった連携 {removed} 件を片付けました（UID で連携し直してもらう）")
         self.refresher.start()
+        self.board_updater.start()
 
     async def cog_unload(self):
         self.refresher.cancel()
+        self.board_updater.cancel()
         await self.api.close()
         await self.info.close()
 
@@ -513,7 +630,8 @@ class ApexLinkCog(commands.Cog):
 
     async def send_season(self, interaction: discord.Interaction, ephemeral: bool):
         async def build():
-            return season_embed(await self.info.season(), time.time()), None
+            season = await self.info.season()
+            return season_embed(season, time.time()), await self._image("season", AC.render_season, season, time.time())
         await self._info_reply(interaction, ephemeral, build)
 
     async def send_servers(self, interaction: discord.Interaction, ephemeral: bool):
@@ -558,6 +676,45 @@ class ApexLinkCog(commands.Cog):
             return distribution_embed(dist, mine), file
         await self._info_reply(interaction, ephemeral, build)
 
+    # ------------------------------------------------------------ Apex ボード（固定）
+    async def _quiet(self, load, seconds: float = 8):
+        try:
+            return await asyncio.wait_for(load(), seconds)
+        except (AI.InfoError, asyncio.TimeoutError):
+            return None
+
+    async def board(self) -> discord.Embed:
+        season = await self._quiet(self.info.season)
+        servers = await self._quiet(self.info.servers) if self.info.key else None
+        current = await self._quiet(self.info.predator) if self.info.key else None
+        history = await self._quiet(self.info.history) if not current else None
+        rows = predator_rows(current, history) if (current or history) else None
+        return board_embed(season, servers, rows, time.time())
+
+    @tasks.loop(minutes=BOARD_REFRESH_MINUTES)
+    async def board_updater(self):
+        sticky = self.bot.get_cog("StickyCog")
+        boards = [p for p in (sticky.panels.values() if sticky else []) if p["kind"] == "apex_board" and p.get("message_id")]
+        if not boards:
+            return
+        embed = await self.board()
+        for panel in boards:
+            channel = self.bot.get_channel(panel["channel_id"])
+            if not channel or not await features.is_on(channel.guild.id, "apex"):
+                continue
+            try:
+                await channel.get_partial_message(panel["message_id"]).edit(embed=embed)
+            except discord.HTTPException:
+                pass  # 送り直しの途中で消えたなど。次の回に任せる
+
+    @board_updater.before_loop
+    async def _before_board(self):
+        await self.bot.wait_until_ready()
+
+    @board_updater.error
+    async def _board_error(self, err):
+        print(f"[ApexLink] ボードの更新でエラー: {err!r}")
+
     # ------------------------------------------------------------ コマンド
     @apex.command(name="link", description="Apex のアカウントを連携します（変更・解除もここから）")
     async def cmd_link(self, interaction: discord.Interaction):
@@ -598,3 +755,4 @@ class ApexLinkCog(commands.Cog):
 async def setup(bot: commands.Bot):
     await bot.add_cog(ApexLinkCog(bot))
     bot.add_view(ApexPanelView())
+    bot.add_view(ApexBoardView())

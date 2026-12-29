@@ -214,7 +214,7 @@ def test_rank_roles_and_link_flow(tmp_path):
         assert not any(r in member.roles for r in roles.values()) and other in member.roles
 
         rows = [{"user_id": str(U1), "data": AX.parse_player(raw_player(online=1, in_game=1)), "fetched_at": 0}]
-        assert "試合中（1人）" in cog_mod.online_embed(rows, 100).description
+        assert "試合中　1人" in cog_mod.online_embed(rows, 100).description
         text = cog_mod.ranking_embed(guild, rows, "rp").description
         assert "7,250 RP" in text and "ゴールド 2" in text
         viewer = types.SimpleNamespace(mention="<@1>")
