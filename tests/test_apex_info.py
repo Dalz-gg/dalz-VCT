@@ -174,7 +174,7 @@ def test_embeds_have_no_fields():
     assert "あと" in embeds[0].description and "日程" in embeds[0].description
     assert "2 か所" in embeds[1].description and "アジアが停止" in embeds[1].description
     assert "apexlegendsstatus.com" in embeds[1].description
-    assert "+2,000 RP**（5,000人）" in embeds[2].description and "apexlegendsstatus" not in embeds[2].description
+    assert "+2,000 RP** (5,000人)" in embeds[2].description and "apexlegendsstatus" not in embeds[2].description
     assert "**20,500 RP**" in embeds[3].description and "前日の記録" in embeds[3].description  # マスターの RP が分からないとき
     assert "上位 15.0%" in embeds[4].description
 
