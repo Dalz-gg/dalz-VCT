@@ -523,11 +523,12 @@ class RandomView(discord.ui.View):
 
 
 class ApexBoardView(discord.ui.View):
-    """Apex インフォボードのボタン（結果は押した人だけに出す）。プレデターは /apex predator だけ"""
+    """Apex インフォボードのボタン（結果は押した人だけに出す）"""
 
     def __init__(self):
         super().__init__(timeout=None)
-        set_emojis(self, season_btn="calendar", dist_btn="chart", servers_btn="server", random_btn="dice")
+        set_emojis(self, season_btn="calendar", map_btn="map", predator_btn="rank_predator",
+                   dist_btn="chart", servers_btn="server", random_btn="dice")
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         return not await features.deny(interaction, "apex")
@@ -535,19 +536,30 @@ class ApexBoardView(discord.ui.View):
     def cog(self, interaction) -> "ApexLinkCog":
         return interaction.client.get_cog("ApexLinkCog")
 
-    @discord.ui.button(label="シーズン", style=discord.ButtonStyle.secondary, custom_id="apex_panel:season")
+    @discord.ui.button(label="シーズン", style=discord.ButtonStyle.secondary, custom_id="apex_panel:season", row=0)
     async def season_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self.cog(interaction).send_season(interaction, ephemeral=True)
 
-    @discord.ui.button(label="ランク分布", style=discord.ButtonStyle.secondary, custom_id="apex_panel:distribution")
+    @discord.ui.button(label="マップ", style=discord.ButtonStyle.secondary, custom_id="apex_board:map", row=0)
+    async def map_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        maps = interaction.client.get_cog("ApexMapCog")
+        if maps is None:
+            return await interaction.response.send_message(f"{e('cross')}マップを今は出せません。", ephemeral=True)
+        await maps.send_maps(interaction, "both", ephemeral=True)
+
+    @discord.ui.button(label="プレデター", style=discord.ButtonStyle.secondary, custom_id="apex_board:predator", row=0)
+    async def predator_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.cog(interaction).send_predator(interaction, ephemeral=True)
+
+    @discord.ui.button(label="ランク分布", style=discord.ButtonStyle.secondary, custom_id="apex_panel:distribution", row=1)
     async def dist_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self.cog(interaction).send_distribution(interaction, ephemeral=True)
 
-    @discord.ui.button(label="サーバー", style=discord.ButtonStyle.secondary, custom_id="apex_panel:servers")
+    @discord.ui.button(label="サーバー", style=discord.ButtonStyle.secondary, custom_id="apex_panel:servers", row=1)
     async def servers_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self.cog(interaction).send_servers(interaction, ephemeral=True)
 
-    @discord.ui.button(label="ランダム", style=discord.ButtonStyle.secondary, custom_id="apex_board:random")
+    @discord.ui.button(label="ランダム", style=discord.ButtonStyle.secondary, custom_id="apex_board:random", row=1)
     async def random_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self.cog(interaction).open_random(interaction)
 

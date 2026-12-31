@@ -319,3 +319,16 @@ def test_image_store_shrinks_and_caches(tmp_path):
         assert await store.get("https://example.com/b.png") is None
 
     asyncio.run(main())
+
+
+def test_info_board_buttons():
+    from cogs import apex_link as cog
+
+    async def main():
+        view = cog.ApexBoardView()
+        labels = [c.label for c in view.children]
+        assert labels == ["シーズン", "マップ", "プレデター", "ランク分布", "サーバー", "ランダム"]
+        assert all(c.style == cog.discord.ButtonStyle.secondary and c.custom_id for c in view.children)
+        assert [c.row for c in view.children] == [0, 0, 0, 1, 1, 1]
+
+    asyncio.run(main())

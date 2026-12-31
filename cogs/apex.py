@@ -517,10 +517,11 @@ class ApexMapCog(commands.Cog):
     async def map_cmd(self, interaction: discord.Interaction, mode: app_commands.Choice[str] = None):
         if not interaction.guild:
             return await interaction.response.send_message(f"{e('cross')}サーバー内でのみ使用できます。", ephemeral=True)
+        await self.send_maps(interaction, mode.value if mode else "both", ephemeral=False)
 
-        await interaction.response.defer()
-        selected = mode.value if mode else "both"
-
+    async def send_maps(self, interaction: discord.Interaction, selected: str = "both", ephemeral: bool = False):
+        """マップを出す（カジュアル → ランクの順。/map と Apex インフォボードの「マップ」ボタンから）"""
+        await interaction.response.defer(ephemeral=ephemeral, thinking=ephemeral)
         try:
             data = await self.fetch_map_rotation()
             target_modes = DISPLAY_MODES if selected == "both" else tuple(
@@ -532,11 +533,21 @@ class ApexMapCog(commands.Cog):
         except (aiohttp.ClientError, asyncio.TimeoutError, KeyError, TypeError, ValueError):
             return await self._reply_error(interaction, f"{e('cross')}APIレスポンスの取得または解析に失敗しました。")
 
+        embeds, files = [], []
         for mode_key, mode_label in target_modes:
             image_bytes = await self.fetch_enhanced_image(infos[mode_key].get("asset"))
             embed, file_to_send = build_map_embed(mode_key, mode_label, infos[mode_key], image_bytes)
+            embeds.append(embed)
             if file_to_send is not None:
-                await interaction.followup.send(embed=embed, file=file_to_send)
+                files.append(file_to_send)
+        if ephemeral:  # 本人だけに見えるときは 1 つのメッセージにまとめる
+            await interaction.followup.send(embeds=embeds, files=files, ephemeral=True)
+            return
+        for embed in embeds:
+            name = (embed.image.url or "").removeprefix("attachment://")
+            file = next((f for f in files if f.filename == name), None)
+            if file is not None:
+                await interaction.followup.send(embed=embed, file=file)
             else:
                 await interaction.followup.send(embed=embed)
 
