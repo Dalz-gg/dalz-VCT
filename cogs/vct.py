@@ -3,6 +3,8 @@
 データは VCT FAN（非公式ファンサイト）の公開 API とニュースフィードから取る（vctfan/）。
 以前は VLR.gg を直接読んでいたが、VLR.gg の規約で自動取得が禁止されているためやめた。
 """
+import asyncio
+import io
 import os
 import shutil
 import time
@@ -16,7 +18,7 @@ from discord.ext import commands, tasks
 
 from economy import config, features, reply
 from economy.emojis import e as em, set_emojis
-from vctfan import client, render
+from vctfan import client, render, result_card
 
 DB_PATH = os.path.join(config.DATA_DIR, "vct.db")  # data/ はコンテナの外に置かれるので作り直しても消えない
 OLD_DB_PATH = "vct.db"                              # 以前の置き場所（あれば最初の起動で移す）
@@ -65,6 +67,7 @@ class VCTCog(commands.Cog):
         self.bot = bot
         self.session: aiohttp.ClientSession | None = None
         self._cache: tuple[float, dict | None] = (0.0, None)
+        self._logos: dict[str, bytes] = {}  # ロゴURL → 画像（チーム数ぶんしか増えない。取れなかったものは次の結果で取り直す）
 
     # ------------------------------------------------------------ 起動・終了
     async def cog_load(self):
@@ -132,21 +135,40 @@ class VCTCog(commands.Cog):
                 rows = list(await cur.fetchall())
         return [r for r in rows if await features.is_on(r[0], "vct")]
 
-    async def _send(self, kind: str, embed: discord.Embed):
+    async def _result_image(self, m: dict) -> bytes | None:
+        """結果カードの画像。ロゴが取れなければロゴ無し、描けなければ None（通知は埋め込みだけで送る）"""
+        for t in (m.get("team1") or {}, m.get("team2") or {}):
+            url = t.get("logo")
+            if url and url not in self._logos:
+                data = await client.fetch_image(self.session, url)
+                if data:
+                    self._logos[url] = data
+        try:
+            return await asyncio.get_running_loop().run_in_executor(None, result_card.render_result_card, m, self._logos)
+        except Exception as err:
+            print(f"[VCT] 結果カードを作れませんでした (match {m.get('id')}): {err!r}")
+            return None
+
+    async def _send(self, kind: str, embed: discord.Embed, image: bytes | None = None):
+        if image:
+            embed.set_thumbnail(url=None).set_image(url="attachment://result.png")
         for _guild_id, channel_id, role_id in await self._targets(kind):
             channel = self.bot.get_channel(channel_id)
             if not isinstance(channel, (discord.TextChannel, discord.Thread)):
                 continue
             try:
-                await self._deliver(channel, role_id, embed)
+                # File は1回しか送れないので、送り先ごとに作る
+                file = discord.File(io.BytesIO(image), filename="result.png") if image else None
+                await self._deliver(channel, role_id, embed, file)
             except discord.HTTPException as err:
                 print(f"[VCT] お知らせを送れませんでした ({kind} → {channel_id}): {err}")
 
     @staticmethod
-    async def _deliver(channel, role_id: int | None, embed: discord.Embed):
+    async def _deliver(channel, role_id: int | None, embed: discord.Embed, file: discord.File | None = None):
         await channel.send(
             content=f"<@&{role_id}>" if role_id else None, embed=embed,
             allowed_mentions=discord.AllowedMentions(roles=True, users=False, everyone=False),
+            **({"file": file} if file is not None else {}),  # 送らないときは file を渡さない（ニュース・試合開始は今までどおり）
         )
 
     # ------------------------------------------------------------ お知らせの設定（ダッシュボードから使う）
@@ -226,7 +248,7 @@ class VCTCog(commands.Cog):
             elif status == "finished":
                 start = render.unix(m.get("start")) or 0
                 if before == "live" or (before in (None, "upcoming") and now - start < RESULT_WINDOW):
-                    await self._send("result", render.match_embed(m, "result"))
+                    await self._send("result", render.match_embed(m, "result"), await self._result_image(m))
         for m in data.get("upcoming") or []:
             key = f"match:{m['id']}"
             if key not in seen:

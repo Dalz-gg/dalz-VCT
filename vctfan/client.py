@@ -30,6 +30,19 @@ async def _get(session: aiohttp.ClientSession, url: str, params: dict | None = N
         return None
 
 
+async def fetch_image(session: aiohttp.ClientSession, url: str, limit: int = 2_000_000) -> bytes | None:
+    """チームロゴなどの画像。取れない・大きすぎるときは None"""
+    try:
+        async with session.get(url, headers={"User-Agent": USER_AGENT}, timeout=aiohttp.ClientTimeout(total=8)) as res:
+            if res.status != 200:
+                return None
+            data = await res.content.read(limit + 1)
+            return data if len(data) <= limit else None
+    except (aiohttp.ClientError, TimeoutError) as err:
+        print(f"[VCT FAN] 画像を取れませんでした {url}: {err!r}")
+        return None
+
+
 async def fetch_matches(session: aiohttp.ClientSession, *, upcoming: int = 10, results: int = 10,
                         tournament: str | None = None) -> dict | None:
     """試合データ（live / upcoming / results / tournaments）。取れなければ None"""
