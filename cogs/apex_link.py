@@ -547,7 +547,7 @@ class ApexBoardView(discord.ui.View):
             return await interaction.response.send_message(f"{e('cross')}マップを今は出せません。", ephemeral=True)
         await maps.send_maps(interaction, "both", ephemeral=True)
 
-    @discord.ui.button(label="プレデター", style=discord.ButtonStyle.secondary, custom_id="apex_board:predator", row=0)
+    @discord.ui.button(label="プレデター", style=discord.ButtonStyle.secondary, custom_id="apex_board:predator", row=1)
     async def predator_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self.cog(interaction).send_predator(interaction, ephemeral=True)
 
@@ -555,11 +555,11 @@ class ApexBoardView(discord.ui.View):
     async def dist_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self.cog(interaction).send_distribution(interaction, ephemeral=True)
 
-    @discord.ui.button(label="サーバー", style=discord.ButtonStyle.secondary, custom_id="apex_panel:servers", row=1)
+    @discord.ui.button(label="サーバー", style=discord.ButtonStyle.secondary, custom_id="apex_panel:servers", row=2)
     async def servers_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self.cog(interaction).send_servers(interaction, ephemeral=True)
 
-    @discord.ui.button(label="ランダム", style=discord.ButtonStyle.secondary, custom_id="apex_board:random", row=1)
+    @discord.ui.button(label="ランダム", style=discord.ButtonStyle.secondary, custom_id="apex_board:random", row=2)
     async def random_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self.cog(interaction).open_random(interaction)
 
