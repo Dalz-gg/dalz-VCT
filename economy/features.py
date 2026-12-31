@@ -34,6 +34,7 @@ FEATURES: dict[str, Feature] = {
     "valorant": Feature("VALORANT 戦績", "/valo-rank /valo-status と VALORANT ポータル", "crosshair"),
     "apex_recruitment": Feature("Apex ランク募集", "Apex Legends の3人ランク募集パネル", "crosshair"),
     "apex": Feature("Apex 戦績", "Apex のアカウント連携・ランクロールの自動付与・サーバー内ランキング・オンライン状況、シーズン・サーバー状況・プレデターのボーダー・ランク分布・ランダム（/apex）", "crosshair"),
+    "twitch_notify": Feature("Twitch 配信通知", "登録した配信者が配信を始めたら通知する（設定はダッシュボードの「Twitch通知」）", "stream"),
     "intro": Feature("自己紹介", "/intro と自己紹介パネル", "intro"),
     "poll": Feature("投票", "投票パネル（作るのは運営）", "chart"),
 }

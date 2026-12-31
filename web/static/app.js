@@ -13,6 +13,7 @@ const TABS = [
   ["achievements", "trophy", "実績", "カテゴリーごとの達成状況"], ["shop", "cart", "ショップ", "商品の登録・編集"],
   ["compose", "megaphone", "投稿", "埋め込み・V2メッセージを作って送る"], ["polls", "chart", "投票", "投票を作る・結果を見る"], ["settings", "gear", "BOT設定", "通知・パネル・BOTが使うチャンネル"],
   ["guard", "lock", "荒らし対策", "スパム・荒らしの自動対処"],
+  ["twitch", "stream", "Twitch通知", "配信が始まったらお知らせ"],
   ["discord", "shield", "サーバー設定", "Discordサーバーの名前・アイコンなど"], ["logs", "list", "操作ログ", "運営の操作の記録"],
 ];
 const state = {
@@ -352,7 +353,7 @@ async function renderPage() {
   if (!page.querySelector(".page-head, .member-head, .hero")) page.replaceChildren(skeleton());
   try {
     const build = state.memberId ? memberPage
-      : { home: homePage, members: membersPage, achievements: achievementsPage, logs: logsPage, compose: composeTab, discord: discordPage, polls: pollsPage, guard: guardPage }[state.tab];
+      : { home: homePage, members: membersPage, achievements: achievementsPage, logs: logsPage, compose: composeTab, discord: discordPage, polls: pollsPage, guard: guardPage, twitch: twitchPage }[state.tab];
     const nodes = await build();
     if (id === state.renderId) present(page, nodes);
   } catch (err) {
@@ -672,6 +673,87 @@ function panelsCard() {
 }
 
 // ==========================================
+// Twitch の配信通知（economy/twitch_notify.py）。画面で変えた内容は「保存」を押すまで反映しない
+// ==========================================
+async function twitchPage() {
+  const d = await api(`/api/guilds/${state.guildId}/twitch`);
+  const page = () => document.getElementById("page");
+  const rerender = (res) => { if (page() && state.tab === "twitch") present(page(), twitchView(res)); };
+
+  function twitchView(data) {
+    const draft = structuredClone(data.settings);
+    const enabled = el("input", { type: "checkbox", checked: draft.enabled, "aria-label": "Twitch 通知を使う" });
+    const status = el("div", { class: "status" });
+    const paint = () => status.replaceChildren(el("span", { class: `dot${draft.enabled ? " on" : ""}` }),
+      draft.enabled ? `有効: ${data.poll_minutes}分ごとに配信中かを調べて、始まったら通知します` : "無効: 通知しません（設定は保存できます）");
+    enabled.onchange = () => { draft.enabled = enabled.checked; paint(); };
+    paint();
+
+    const channel = channelSelect(draft.channel, { textOnly: true });
+    if (draft.channel && !state.data.channels.some((c) => c.id === draft.channel)) {
+      channel.append(el("option", { value: draft.channel, selected: true, text: "（見つかりません）" }));
+    }
+    channel.onchange = () => { draft.channel = channel.value || null; };
+    const role = el("select", { class: "input" }, el("option", { value: "", text: "メンションしない" }),
+      state.data.bot_settings.roles.map((r) => el("option", { value: r.id, selected: r.id === draft.role, text: `@${r.name}` })));
+    role.onchange = () => { draft.role = role.value || null; };
+    const message = el("input", { class: "input", value: draft.message, maxlength: 200, placeholder: data.default_message });
+    message.oninput = () => { draft.message = message.value; };
+    const names = el("textarea", { class: "input", rows: 6, placeholder: "例:\nexample_streamer\nhttps://www.twitch.tv/example" },
+      draft.streamers.join("\n"));
+
+    const saveTop = el("button", { class: "btn primary cut" }, icon("check"), "保存");
+    const save = (button) => busy(button, async () => {
+      const res = await api(`/api/guilds/${state.guildId}/twitch`, { method: "PUT",
+        json: { settings: { ...draft, streamers: names.value.split("\n") } } });
+      rerender(res);
+      return res;
+    });
+    saveTop.onclick = () => save(saveTop);
+    const saveBottom = el("button", { class: "btn primary cut" }, icon("check"), "保存");
+    saveBottom.onclick = () => save(saveBottom);
+    const test = el("button", { class: "btn ghost cut", title: "保存してある内容で、1人目の配信者の通知の見本を送ります（ロールのメンションは鳴らしません）" },
+      icon("megaphone"), "試しに送る");
+    test.onclick = () => busy(test, () => api(`/api/guilds/${state.guildId}/twitch/test`, { method: "POST" }));
+
+    const rows = data.streamers.map((s) => el("div", { class: "list-row" },
+      s.icon ? el("img", { class: "ico lg cut", src: s.icon, alt: "" }) : icon("stream", "ico lg"),
+      el("div", { class: "grow" }, el("b", { text: s.name }),
+        el("small", { text: s.live ? `配信中${s.title ? `: ${s.title}` : ""}` : `twitch.tv/${s.login}` })),
+      el("span", { class: "status" }, el("span", { class: `dot${s.live ? " on" : ""}` }), s.live ? "配信中" : "オフライン")));
+
+    const keyCard = data.api.ok ? null : el("div", { class: "wide-card" }, el("section", { class: "card cut guard-warn" },
+      el("div", { class: "card-head" }, icon("alert", "ico lg"),
+        el("div", {}, el("h2", { text: "Twitch のキーが設定されていません" }),
+          el("p", { text: "配信中かを調べるのに、Twitch のアプリのキーが要ります。設定するまで通知は届きません。" }))),
+      el("ol", { class: "guard-steps" },
+        el("li", { text: "dev.twitch.tv/console にログインし、「アプリケーション」で BOT 用のアプリを開く（無ければ「アプリケーションを登録」）" }),
+        el("li", { text: "「クライアントID」と、「新しい秘密」で出る「クライアントの秘密」を控える" }),
+        el("li", { text: "Portainer で BOT の .env（環境変数）に TWITCH_CLIENT_ID と TWITCH_CLIENT_SECRET として入れ、スタックの「Update the stack」を押す（キーはチャットなどに貼らない）" }))));
+
+    return [
+      ...pageHead("TWITCH // 配信通知", "Twitch通知",
+        el("div", { class: "muted", text: "登録した配信者が配信を始めたら、チャンネルにお知らせします" }), saveTop),
+      keyCard,
+      data.api.error ? el("div", { class: "notice" }, icon("alert"), el("p", { text: `最後に調べたときのエラー: ${data.api.error}` })) : null,
+      el("div", { class: "wide-card" }, card("stream", "Twitch 通知を使う",
+        "配信が始まると、配信のタイトル・ゲーム・画面の画像つきで通知します。配信が終わると、その通知を「配信終了」（配信時間つき）に書き換えます。",
+        el("div", { class: "guard-main" }, el("label", { class: "switch" }, enabled, el("b", { text: "Twitch 通知を使う" })), status),
+        el("div", { class: "grid-2" },
+          field("通知を送るチャンネル", channel, "配信が始まったら、ここに通知を送ります"),
+          field("メンションするロール", role, "通知のときに、このロールの人に知らせます")),
+        field("通知の文", message, "{name} が配信者の名前になります。空にすると、文なしで埋め込みだけを送ります。"),
+        el("div", { class: "actions" }, test))),
+      el("div", { class: "wide-card" }, card("users", "配信者",
+        `Twitch のユーザー名か、チャンネルの URL を 1 行に 1 人ずつ書きます（最大 ${data.max} 人）。`,
+        names,
+        el("div", { class: "list" }, rows.length ? rows : el("div", { class: "empty", text: "まだ配信者が登録されていません。" })),
+        el("div", { class: "actions" }, saveBottom))),
+    ];
+  }
+  return twitchView(d);
+}
+
 // 荒らし対策（economy/antispam.py）。画面で変えた内容は「保存」を押すまで反映しない
 // ==========================================
 const GUARD_DURATIONS = [[1, "1分"], [5, "5分"], [10, "10分"], [30, "30分"], [60, "1時間"], [180, "3時間"], [360, "6時間"],

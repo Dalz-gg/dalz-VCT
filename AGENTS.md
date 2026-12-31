@@ -88,6 +88,7 @@ Discord サーバー ─┬─ BOT「VCT FAN JP」（このリポジトリ。Pyt
 | `valo.py` `newvalo.py` `vc_recruitment.py` など | VALORANT 戦績・募集・VC 関連 |
 | `apex.py` | Apex のマップローテーション（`/map` など。環境変数 `APEX_API_KEY` が必要） |
 | `apex_link.py` | Apex のアカウント連携・ランクロールの自動付与・サーバー内ランキング・オンライン状況、シーズン・サーバー状況・プレデターのボーダー・ランク分布・ランダム（`/apex`）。固定のボードは 2 つ: UID 連携・戦績・ランキング・オンラインの「Apex 連携ボード」（`apex_panel`）と、今のシーズンの名前と画像（公式サイトのシーズンのページから）に、シーズン・マップ（`cogs/apex.py` の `send_maps`。カジュアル → ランク）・プレデター・ランク分布・サーバー・ランダムのボタンがある「Apex インフォボード」（`apex_board`。プレデターは機種ごとに「マスターの絵文字 +何 RP（マスター以上の人数）」だけを出す。説明文や出典の文字は出さない）。画像はリンクで渡すと出ないことがあるので、`economy/apex_images.py` で取ってきて `data/apex_images/` に保存し、ファイルとして送る。戦績の記録: 取り直すたびに前と変わっていれば `apex_history` に 1 行足し（Apex の API に試合ごとの記録が無いため。120 日で消す・解除で消す）、「自分の戦績」で前回の変化・今日／7日間／今スプリットの成績・14 日間の RP のグラフ、「最近の記録」ボタンで一覧を出す。ランダムのレジェンド・武器・マップの一覧（日本語版の正式な名前と画像のリンク）は `economy/apex_random.py`。新しいレジェンドなどが出たら足す。色の印・機種の絵は BOT のカスタム絵文字（`economy/emoji_art.py`）。ランクの絵文字は実際のランクの画像（Apex Legends Status の画像置き場）を起動時に取ってきて登録する（`economy/emojis.py` の `URL_EMOJIS`。ランクごととディビジョンごと。取れないときは描いた絵で代わりに登録）。全体の情報の取得は `economy/apex_info.py`（取ったものはしばらく使い回す）、画像は `economy/apex_charts.py`。データと API は `economy/apex_link.py`。`APEX_API_KEY` を使う。API の回数制限があるので、情報は少しずつ順番に取り直す |
+| `twitch_notify.py` | Twitch の配信通知。設定はダッシュボードの「Twitch通知」（通知のチャンネル・メンションするロール・通知の文・配信者の一覧。コマンドは作らない）。2 分ごとに Helix の streams で調べ、始まったら通知、続けて 2 回見つからなければ「配信終了」（配信時間つき）に書き換える。15 分以内に始め直したら前の通知を配信中に戻す。データと API は `economy/twitch_notify.py`（`twitch_settings` / `twitch_live`）。キーは `TWITCH_CLIENT_ID` と `TWITCH_CLIENT_SECRET`（アプリのトークンを自分で取り直す。シークレットが無ければ `TWITCH_ACCESS_TOKEN` で代わりに調べる）。配信情報の編集パネルは別の `twitch.py` |
 | `antispam.py` | 荒らし対策（連投・NGワード・招待リンク・レイドなど）。設定はダッシュボードの「荒らし対策」タブだけ（コマンドは無い） |
 
 ---
@@ -106,7 +107,7 @@ Discord サーバー ─┬─ BOT「VCT FAN JP」（このリポジトリ。Pyt
 
 ### 環境変数の名前（値は書かない）
 
-`DISCORD_TOKEN` / `DISCORD_CLIENT_SECRET` / `DASHBOARD_URL` / `DASHBOARD_PORT` / `TS_AUTHKEY` / `SITE_API_SECRET` / `VCTFAN_URL` / `VCTFAN_SYNC_SECRET` / `VCTFAN_GUILD_ID` / `TWITCH_CLIENT_ID` / `TWITCH_ACCESS_TOKEN` / `HENRIK_API_KEY` / `APEX_API_KEY`
+`DISCORD_TOKEN` / `DISCORD_CLIENT_SECRET` / `DASHBOARD_URL` / `DASHBOARD_PORT` / `TS_AUTHKEY` / `SITE_API_SECRET` / `VCTFAN_URL` / `VCTFAN_SYNC_SECRET` / `VCTFAN_GUILD_ID` / `TWITCH_CLIENT_ID` / `TWITCH_CLIENT_SECRET` / `TWITCH_ACCESS_TOKEN` / `HENRIK_API_KEY` / `APEX_API_KEY`
 （説明は `.env.example`。Portainer 側には `BOT_SRC_DIR` `BOT_DATA_DIR` `AUTO_UPDATE` もある）
 
 ---
