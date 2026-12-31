@@ -299,33 +299,21 @@ def predator_rows(current: dict | None, history: dict | None) -> list[dict]:
 
 
 def predator_embed(current: dict | None, history: dict | None, season: dict | None) -> discord.Embed:
-    lines = [f"## {e('rank_predator')}プレデターのボーダー"]
-    head = f"シーズン{season['number']} スプリット{season['split']} ・ " if season else ""
-    lines.append(f"-# {head}機種ごとに、上位750人に入るのに必要な RP")
+    """機種ごとに「マスターから +何 RP でプレデターか」（マスターの RP が分からなければ RP そのもの）と、マスター以上の人数"""
     floor = None
     if season:
         split_start = season["split_at"] if season["split"] >= 2 and season["split_at"] else season["start"]
         floor = AI.master_floor(history, _jst_date(split_start))
-    if floor:
-        lines.append(f"-# マスターは {floor:,} RP から")
+    lines = [f"## {e('rank_predator')}プレデターのボーダー", ""]
     for row in predator_rows(current, history):
-        sub = []
-        if row["diff"]:
-            sub.append(f"24時間で {'+' if row['diff'] > 0 else ''}{row['diff']:,}")
-        if row["masters"]:
-            sub.append(f"マスター以上 {row['masters']:,}人")
-        lines += ["", f"{e(PLATFORM_ICON[row['code']])}**{AI.PLATFORM_NAMES[row['code']]}**　**{row['rp']:,} RP**"]
-        if floor:
-            lines.append(f"マスターから **+{max(0, row['rp'] - floor):,} RP**")
-        if sub:
-            lines.append("-# " + " ・ ".join(sub))
-    lines.append("")
+        value = f"{e('rank_master')}**+{max(0, row['rp'] - floor):,} RP**" if floor else f"**{row['rp']:,} RP**"
+        count = f"（{row['masters']:,}人）" if row["masters"] else ""
+        lines.append(f"{e(PLATFORM_ICON[row['code']])}**{AI.PLATFORM_NAMES[row['code']]}**　{value}{count}")
     updated = [p["updated"] for p in (current or {}).values() if p.get("updated")]
     if updated:
-        lines.append(f"-# 更新 <t:{max(updated)}:R>")
+        lines += ["", f"-# 更新 <t:{max(updated)}:R>"]
     elif history:
-        lines.append("-# 今の値を取れなかったため、前日までの記録を出しています")
-    lines.append(f"-# グラフは日ごとの記録 ・ {AI.CREDIT}")
+        lines += ["", "-# 前日の記録"]
     return discord.Embed(description="\n".join(lines), color=COLOR)
 
 

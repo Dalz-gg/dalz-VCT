@@ -174,8 +174,8 @@ def test_embeds_have_no_fields():
     assert "あと" in embeds[0].description and "日程" in embeds[0].description
     assert "2 か所" in embeds[1].description and "アジアが停止" in embeds[1].description
     assert "apexlegendsstatus.com" in embeds[1].description
-    assert "21,000 RP" in embeds[2].description and "+200" in embeds[2].description and "5,000人" in embeds[2].description
-    assert "20,500 RP" in embeds[3].description and "+500" in embeds[3].description
+    assert "+2,000 RP**（5,000人）" in embeds[2].description and "apexlegendsstatus" not in embeds[2].description
+    assert "**20,500 RP**" in embeds[3].description and "前日の記録" in embeds[3].description  # マスターの RP が分からないとき
     assert "上位 15.0%" in embeds[4].description
 
 
@@ -201,7 +201,7 @@ def test_season_art_and_master_floor():
     from cogs import apex_link as cog
     season = dict(AI.parse_season(SEASON), split_at=int(datetime.datetime(2030, 1, 2, tzinfo=AI.JST).timestamp()))
     em = cog.predator_embed({"PC": {"rp": 18175}}, history, season)
-    assert "マスターは 16,000 RP" in em.description and "マスターから **+2,175 RP**" in em.description
+    assert "**+2,175 RP**" in em.description and "マスター" not in em.description and "18,175" not in em.description
 
 
 def test_no_default_emoji_in_apex_screens():
