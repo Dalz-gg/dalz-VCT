@@ -56,8 +56,14 @@ def site_button() -> discord.ui.Button:
     return discord.ui.Button(label="UID を調べる（apexlegendsstatus.com）", url=AX.SITE_URL, emoji=pe("eye"))
 
 
-def rank_icon(rank_name: str | None) -> str:
-    return e(RANK_ICON[rank_name]) if rank_name in RANK_ICON else ""
+def rank_icon(rank_name: str | None, div: int | None = None) -> str:
+    """ランクの絵文字（実際のランクの画像）。ディビジョンが分かれば、その数字の入った画像"""
+    if rank_name not in RANK_ICON:
+        return ""
+    key = RANK_ICON[rank_name]
+    if div and rank_name in AX.DIVISION_RANKS:
+        return e(f"{key}{div}") or e(key)
+    return e(key)
 
 
 def stats_embed(member: discord.abc.User, link: dict, now: float) -> discord.Embed:
@@ -68,7 +74,7 @@ def stats_embed(member: discord.abc.User, link: dict, now: float) -> discord.Emb
         f"## {e('crosshair')}{d.get('name') or link['player']}",
         f"-# {e(PLATFORM_ICON.get(link['platform'], 'gamepad'))}{AX.PLATFORMS.get(link['platform'], link['platform'])} ・ {member.mention}",
         "",
-        f"### {rank_icon(d.get('rank_name'))}{AX.rank_label(d)}",
+        f"### {rank_icon(d.get('rank_name'), d.get('rank_div'))}{AX.rank_label(d)}",
         f"**{d.get('rank_score', 0):,} RP**",
         "",
         f"{e('levelup')}レベル **{d.get('level', 0):,}**",
@@ -92,7 +98,7 @@ def ranking_embed(guild: discord.Guild, rows: list[dict], by: str) -> discord.Em
         place = e(f"medal{i}") if i <= 3 else f"`{i:>2}`"
         value = f"Lv.{d.get('level', 0):,}" if by == "level" else f"{d.get('rank_score', 0):,} RP"
         lines.append(f"{place} <@{r['user_id']}>　**{value}**")
-        lines.append(f"-# {rank_icon(d.get('rank_name'))}{AX.rank_label(d)}")
+        lines.append(f"-# {rank_icon(d.get('rank_name'), d.get('rank_div'))}{AX.rank_label(d)}")
     return discord.Embed(description="\n".join(lines), color=COLOR)
 
 
@@ -110,7 +116,7 @@ def online_embed(rows: list[dict], now: float) -> discord.Embed:
             d = r["data"]
             extra = f" ・ {d['legend']}" if d.get("legend") else ""
             lines.append(f"<@{r['user_id']}>")
-            lines.append(f"-# {rank_icon(d.get('rank_name'))}{AX.rank_label(d)}{extra} ・ {AX.ago(r.get('fetched_at'), now)}")
+            lines.append(f"-# {rank_icon(d.get('rank_name'), d.get('rank_div'))}{AX.rank_label(d)}{extra} ・ {AX.ago(r.get('fetched_at'), now)}")
     lines += ["", f"{e(STATUS_ICON['offline'])}オフライン　{len(groups['offline'])}人"]
     return discord.Embed(description="\n".join(lines), color=COLOR)
 
@@ -237,7 +243,7 @@ def distribution_embed(dist: dict, mine: dict | None = None) -> discord.Embed:
     lines = [f"## {e('chart')}ランク分布",
              f"-# バトルロイヤル ・ {season}{dist['players']:,}人の記録"]
     if mine and mine.get("rank_name") in AI.RANKS:
-        lines += ["", f"> {rank_icon(mine['rank_name'])}あなたは **{AX.rank_label(mine)}** ・ **上位 {AI.top_percent(dist, mine['rank_name'])}%**"]
+        lines += ["", f"> {rank_icon(mine['rank_name'], mine.get('rank_div'))}あなたは **{AX.rank_label(mine)}** ・ **上位 {AI.top_percent(dist, mine['rank_name'])}%**"]
     lines.append("")
     for t in reversed(dist["tiers"]):
         ja = AX.RANK_JA.get(t["rank"], t["rank"])
