@@ -224,3 +224,55 @@ def render_season(season: dict, now: float) -> bytes:
     tx = min(max(left, nx - tw / 2), right - tw)
     d.text((tx, y - 64), tag, font=label_font, fill=TEXT)
     return _png(img)
+
+
+def render_rp_history(points: list[tuple[float, int]], since: float, now: float) -> bytes:
+    """RP の推移（階段の線）。points: (時刻, RP) の古い順 → 900x480 の PNG（スマホでも読める大きさの文字）"""
+    W, H = 900, 480
+    img = Image.new("RGB", (W, H), BG)
+    d = ImageDraw.Draw(img)
+    left, right, top, bottom = 132, W - 30, 36, 400
+    tick_font = _font(30)
+    if len(points) < 2:
+        _center(d, (W / 2, H / 2 - 14), "No data yet", _font(30, True), SUB)
+        return _png(img)
+    values = [v for _, v in points]
+    lo, hi = min(values), max(values)
+    pad = max(50, (hi - lo) * 0.08)
+    ticks = _nice_ticks(lo - pad, hi + pad, count=5)
+    lo, hi = ticks[0], ticks[-1]
+    span = max(1, now - since)
+
+    def x_of(t):
+        return left + (right - left) * min(1, max(0, (t - since) / span))
+
+    def y_of(v):
+        return bottom - (v - lo) / (hi - lo) * (bottom - top)
+
+    for v in ticks:
+        y = y_of(v)
+        d.line([(left, y), (right, y)], fill=GRID, width=1)
+        label = f"{round(v):,}"
+        d.text((left - 14 - d.textlength(label, font=tick_font), y - 17), label, font=tick_font, fill=SUB)
+    tz = datetime.timezone(datetime.timedelta(hours=9))
+    days = max(1, round(span / 86400))
+    step = 1 if days <= 5 else 3 if days <= 14 else 7
+    first = datetime.datetime.fromtimestamp(since, tz).replace(hour=0, minute=0, second=0, microsecond=0) + datetime.timedelta(days=1)
+    day = first
+    while day.timestamp() <= now:
+        x = x_of(day.timestamp())
+        label = day.strftime("%m/%d")
+        w = d.textlength(label, font=tick_font)
+        if left <= x - w / 2 and x + w / 2 <= W - 8:
+            d.text((x - w / 2, bottom + 18), label, font=tick_font, fill=SUB)
+        day += datetime.timedelta(days=step)
+    pts = []
+    for (t, v), nxt in zip(points, points[1:] + [(now, points[-1][1])]):
+        pts += [(x_of(t), y_of(v)), (x_of(nxt[0]), y_of(v))]
+    d.line(pts, fill=ACCENT, width=5, joint="curve")
+    for t, v in points[1:]:
+        x, y = x_of(t), y_of(v)
+        d.ellipse([x - 4, y - 4, x + 4, y + 4], fill=ACCENT)
+    lx, ly = x_of(now), y_of(points[-1][1])
+    d.ellipse([lx - 8, ly - 8, lx + 8, ly + 8], fill=TEXT)
+    return _png(img)

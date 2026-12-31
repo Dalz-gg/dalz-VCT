@@ -166,6 +166,20 @@ CREATE TABLE IF NOT EXISTS apex_links (
     linked_at TEXT NOT NULL
 );
 CREATE UNIQUE INDEX IF NOT EXISTS apex_links_uid ON apex_links (uid) WHERE uid IS NOT NULL;
+-- Apex の戦績の記録（economy/apex_link.py）。取り直したときに、前と変わっていれば 1 行足す（連携を解除したら消す）
+CREATE TABLE IF NOT EXISTS apex_history (
+    user_id TEXT NOT NULL,
+    at REAL NOT NULL,              -- 取った時刻（unix 秒）
+    uid TEXT,                      -- Apex のユーザーID（別のアカウントに連携し直したら記録を消す）
+    rank_name TEXT,
+    rank_div INTEGER,
+    rank_score INTEGER,            -- RP
+    level INTEGER,
+    legend TEXT,                   -- そのとき選んでいたレジェンド
+    kills INTEGER,                 -- バナーのトラッカーで分かる合計（分からなければ NULL）
+    damage INTEGER
+);
+CREATE INDEX IF NOT EXISTS apex_history_user ON apex_history (user_id, at);
 -- 機能の ON/OFF（economy/features.py）。行が無い機能は ON
 CREATE TABLE IF NOT EXISTS guild_features (
     guild_id TEXT NOT NULL,

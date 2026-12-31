@@ -97,6 +97,12 @@ def parse_player(raw: dict) -> dict:
         except (TypeError, ValueError):
             return default
 
+    def tracker(key):
+        """合計のトラッカー（キル・ダメージ）。分からなければ None"""
+        value = ((raw.get("total") or {}).get(key) or {}).get("value") if isinstance(raw.get("total"), dict) else None
+        n = num(value, -1)
+        return n if n >= 0 else None
+
     return {
         "name": str(g.get("name") or ""),
         "uid": str(g["uid"]) if g.get("uid") not in (None, "", 0) else None,
@@ -112,6 +118,8 @@ def parse_player(raw: dict) -> dict:
         "online": bool(num(rt.get("isOnline"))),
         "in_game": bool(num(rt.get("isInGame"))),
         "state_text": str(rt.get("currentStateAsText") or ""),
+        "kills": tracker("kills"),
+        "damage": tracker("damage"),
     }
 
 
@@ -180,6 +188,123 @@ def needs_refresh(row: dict, now: float) -> bool:
         return True
     limit = REFRESH_ONLINE if (row.get("data") or {}).get("online") else REFRESH_OFFLINE
     return now - row["fetched_at"] >= limit
+
+
+# ==========================================
+# 戦績の記録（取り直すたびに、変わっていれば保存する。Apex の API には試合ごとの記録が無いため）
+# ==========================================
+HISTORY_KEEP_DAYS = 120
+SNAPSHOT_KEYS = ("rank_name", "rank_div", "rank_score", "level", "kills", "damage")
+
+
+def snapshot(data: dict) -> dict:
+    return {"uid": data.get("uid"), "legend": data.get("legend"), **{k: data.get(k) for k in SNAPSHOT_KEYS}}
+
+
+def changed(a: dict | None, b: dict) -> bool:
+    return a is None or any(a.get(k) != b.get(k) for k in SNAPSHOT_KEYS)
+
+
+def _diff(a, b):
+    """増えた分（どちらかが分からない・減ったときは None。トラッカーを付け替えると減ることがある）"""
+    if a is None or b is None or b < a:
+        return None
+    return b - a
+
+
+def history_changes(rows: list[dict]) -> list[dict]:
+    """記録（古い順）→ 変化の一覧（新しい順）。1 つの変化に 2 試合ぶん入ることもある"""
+    out = []
+    for prev, cur in zip(rows, rows[1:]):
+        rp = (cur.get("rank_score") or 0) - (prev.get("rank_score") or 0)
+        item = {
+            "at": cur["at"], "since": prev["at"], "rp": rp,
+            "kills": _diff(prev.get("kills"), cur.get("kills")),
+            "damage": _diff(prev.get("damage"), cur.get("damage")),
+            "level": _diff(prev.get("level"), cur.get("level")),
+            "legend": cur.get("legend") or prev.get("legend"),
+            "rank_before": rank_label(prev), "rank_after": rank_label(cur),
+            "rank_move": rank_index(cur) - rank_index(prev),
+        }
+        if rp or item["kills"] or item["damage"] or item["level"] or item["rank_before"] != item["rank_after"]:
+            out.append(item)
+    return out[::-1]
+
+
+def period_summary(rows: list[dict], since: float, inside: bool = False) -> dict | None:
+    """since からの成績。inside=True なら since より後の最初の記録から数える（スプリットの始めの RP のリセットを含めない）"""
+    if not rows:
+        return None
+    before = [r for r in rows if r["at"] <= since]
+    after = [r for r in rows if r["at"] > since]
+    base = after[0] if inside and after else (before[-1] if before else (after[0] if after else None))
+    if base is None or not after:
+        return None
+    last = rows[-1]
+    window = [base] + [r for r in after if r["at"] >= base["at"]]
+    changes = [c for c in history_changes(window) if c["at"] > since]
+    return {
+        "rp": (last.get("rank_score") or 0) - (base.get("rank_score") or 0),
+        "level": _diff(base.get("level"), last.get("level")),
+        "kills": _diff(base.get("kills"), last.get("kills")),
+        "count": len(changes),
+        "peak": max((r.get("rank_score") or 0) for r in window),
+    }
+
+
+def rp_points(rows: list[dict], since: float) -> list[tuple[float, int]]:
+    """グラフ用の (時刻, RP)。since の時点の値から始める"""
+    before = [r for r in rows if r["at"] <= since]
+    pts = [(since, before[-1].get("rank_score") or 0)] if before else []
+    return pts + [(r["at"], r.get("rank_score") or 0) for r in rows if r["at"] > since]
+
+
+async def add_history(user_id, data: dict, now: float) -> bool:
+    """前の記録と変わっていれば 1 行足す（別のアカウントになっていたら、前の記録は消す）"""
+    snap = snapshot(data)
+    db = await EconomyDB._connect()
+    try:
+        async with db.execute("SELECT * FROM apex_history WHERE user_id = ? ORDER BY at DESC LIMIT 1", (str(user_id),)) as cur:
+            row = await cur.fetchone()
+        last = dict(row) if row else None
+        if last and snap["uid"] and last.get("uid") and last["uid"] != snap["uid"]:
+            await db.execute("DELETE FROM apex_history WHERE user_id = ?", (str(user_id),))
+            last = None
+        if not changed(last, snap):
+            return False
+        await db.execute(
+            "INSERT INTO apex_history (user_id, at, uid, rank_name, rank_div, rank_score, level, legend, kills, damage) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (str(user_id), now, snap["uid"], snap["rank_name"], snap["rank_div"], snap["rank_score"], snap["level"],
+             snap["legend"], snap["kills"], snap["damage"]))
+        await db.execute("DELETE FROM apex_history WHERE user_id = ? AND at < ?", (str(user_id), now - HISTORY_KEEP_DAYS * 86400))
+        await db.commit()
+        return True
+    finally:
+        await db.close()
+
+
+async def get_history(user_id, since: float = 0) -> list[dict]:
+    """記録（古い順）。since より前の最後の 1 行も入れる（そこからの差を出すため）"""
+    db = await EconomyDB._connect()
+    try:
+        async with db.execute("SELECT * FROM apex_history WHERE user_id = ? AND at < ? ORDER BY at DESC LIMIT 1",
+                              (str(user_id), since)) as cur:
+            head = [dict(r) for r in await cur.fetchall()]
+        async with db.execute("SELECT * FROM apex_history WHERE user_id = ? AND at >= ? ORDER BY at",
+                              (str(user_id), since)) as cur:
+            return head + [dict(r) for r in await cur.fetchall()]
+    finally:
+        await db.close()
+
+
+async def delete_history(user_id):
+    db = await EconomyDB._connect()
+    try:
+        await db.execute("DELETE FROM apex_history WHERE user_id = ?", (str(user_id),))
+        await db.commit()
+    finally:
+        await db.close()
 
 
 # ==========================================

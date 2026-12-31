@@ -29,6 +29,7 @@ COLOR = 0xDA292A          # Apex の赤
 REFRESH_TICK = 20         # 秒ごとに 1 人ずつ取り直す
 MANUAL_REFRESH_COOLDOWN = 60
 MANUAL_REFRESH_MAX = 5
+STATS_REFRESH_AGE = 180  # 自分の戦績を開いたとき、これより古ければ取り直す（秒）
 RANKING_SIZE = 15
 BOARD_REFRESH_MINUTES = 60  # インフォボード（シーズン名と画像）を書き換える間隔
 # 色の印はすべて BOT のカスタム絵文字（economy/emoji_art.py）。Discord の標準の絵文字は使わない
@@ -66,26 +67,116 @@ def rank_icon(rank_name: str | None, div: int | None = None) -> str:
     return e(key)
 
 
-def stats_embed(member: discord.abc.User, link: dict, now: float) -> discord.Embed:
+def signed(n: int, unit: str = "") -> str:
+    return f"{'+' if n > 0 else ''}{n:,}{unit}"
+
+
+def jst_time(ts: float) -> str:
+    return datetime.datetime.fromtimestamp(ts, AI.JST).strftime("%m/%d %H:%M")
+
+
+def day_start(now: float) -> float:
+    """今日の始まり（デイリーと同じく朝 5 時。日本時間）"""
+    t = datetime.datetime.fromtimestamp(now, AI.JST)
+    start = t.replace(hour=5, minute=0, second=0, microsecond=0)
+    if t < start:
+        start -= datetime.timedelta(days=1)
+    return start.timestamp()
+
+
+def change_text(c: dict) -> str:
+    """変化 1 つ: 「+45 RP ・ キル +3 ・ ダメージ +1,204」"""
+    parts = [f"**{signed(c['rp'], ' RP')}**"] if c["rp"] else []
+    if c["kills"]:
+        parts.append(f"キル +{c['kills']:,}")
+    if c["damage"]:
+        parts.append(f"ダメージ +{c['damage']:,}")
+    if c["level"]:
+        parts.append(f"レベル +{c['level']}")
+    return " ・ ".join(parts) or "変化なし"
+
+
+def change_sub(c: dict) -> str:
+    sub = [c["legend"]] if c["legend"] else []
+    if c["rank_before"] != c["rank_after"]:
+        sub.append(f"{c['rank_before']} → {c['rank_after']}" + ("（ランクアップ）" if c["rank_move"] > 0 else ""))
+    return " ・ ".join(sub)
+
+
+def stats_embed(member: discord.abc.User, link: dict, now: float, history: list[dict] | None = None,
+                split_start: float | None = None) -> discord.Embed:
     d = link["data"]
     st = AX.status(d)
     state = AX.STATUS_JA[st] + (f"（{d['state_text']}）" if d.get("state_text") and st != "offline" else "")
+    sub = [f"レベル **{d.get('level', 0):,}**"]
+    if d.get("legend"):
+        sub.append(d["legend"])
     lines = [
         f"## {e('crosshair')}{d.get('name') or link['player']}",
         f"-# {e(PLATFORM_ICON.get(link['platform'], 'gamepad'))}{AX.PLATFORMS.get(link['platform'], link['platform'])} ・ {member.mention}",
         "",
-        f"### {rank_icon(d.get('rank_name'), d.get('rank_div'))}{AX.rank_label(d)}",
-        f"**{d.get('rank_score', 0):,} RP**",
-        "",
-        f"{e('levelup')}レベル **{d.get('level', 0):,}**",
+        f"### {rank_icon(d.get('rank_name'), d.get('rank_div'))}{AX.rank_label(d)}　{d.get('rank_score', 0):,} RP",
+        " ・ ".join(sub),
+        f"{e(STATUS_ICON[st])}{state}",
     ]
-    if d.get("legend"):
-        lines.append(f"{e('users')}よく使うレジェンド **{d['legend']}**")
-    lines += [f"{e(STATUS_ICON[st])}{state}", "", f"-# {AX.ago(link.get('fetched_at'), now)}の情報"]
+    history = history or []
+    changes = AX.history_changes(history)
+    if changes:
+        last = changes[0]
+        lines += ["", "### 前回の変化", change_text(last)]
+        tail = change_sub(last)
+        lines.append(f"-# {tail + ' ・ ' if tail else ''}{AX.ago(last['at'], now)}")
+    periods = [("今日", day_start(now), False), ("7日間", now - 7 * 86400, False)]
+    if split_start:
+        periods.append(("今スプリット", split_start, True))
+    summaries = [(name, AX.period_summary(history, since, inside)) for name, since, inside in periods]
+    summaries = [(name, sm) for name, sm in summaries if sm]
+    if summaries:
+        lines += ["", "### 成績"]
+        for name, sm in summaries:
+            lines.append(f"{name}　**{signed(sm['rp'], ' RP')}**")
+            extra = [f"{sm['count']}回"]
+            if sm["kills"]:
+                extra.append(f"キル +{sm['kills']:,}")
+            if sm["level"]:
+                extra.append(f"レベル +{sm['level']}")
+            extra.append(f"最高 {sm['peak']:,} RP")
+            lines.append("-# " + " ・ ".join(extra))
+    lines.append("")
+    if not changes:
+        lines.append("-# 戦績の記録はこれから貯まります（取り直すたびに、変わったところを記録します）")
+    lines.append(f"-# {AX.ago(link.get('fetched_at'), now)}の情報 ・ 変化は約10分ごとに取り直した差")
     embed = discord.Embed(description="\n".join(lines), color=COLOR)
     if d.get("rank_img"):
         embed.set_thumbnail(url=d["rank_img"])
     return embed
+
+
+def records_embed(member: discord.abc.User, history: list[dict], limit: int = 10) -> discord.Embed:
+    changes = AX.history_changes(history)[:limit]
+    lines = [f"## {e('list')}最近の記録", f"-# {member.mention} ・ 新しい順"]
+    if not changes:
+        lines += ["", "まだ記録がありません。試合をすると、次に取り直したときから記録されます。"]
+    for c in changes:
+        lines += ["", f"`{jst_time(c['at'])}`　{change_text(c)}"]
+        tail = change_sub(c)
+        if tail:
+            lines.append(f"-# {tail}")
+    return discord.Embed(description="\n".join(lines), color=COLOR)
+
+
+class StatsView(discord.ui.View):
+    """自分の戦績の下のボタン"""
+
+    def __init__(self, cog: "ApexLinkCog", member: discord.abc.User):
+        super().__init__(timeout=600)
+        self.cog, self.member = cog, member
+        self.records_btn.emoji = pe("list")
+
+    @discord.ui.button(label="最近の記録", style=discord.ButtonStyle.secondary)
+    async def records_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        history = await AX.get_history(self.member.id, time.time() - 30 * 86400)
+        await interaction.response.send_message(embed=records_embed(self.member, history), ephemeral=True)
 
 
 def ranking_embed(guild: discord.Guild, rows: list[dict], by: str) -> discord.Embed:
@@ -534,11 +625,13 @@ class ApexLinkCog(commands.Cog):
         data = await self.api.player(uid or text, platform)
         now = time.time()
         await AX.save_link(user.id, data.get("name") or text, platform, data, now)
+        await AX.add_history(user.id, data, now)
         await self.sync_roles(user.id, data)
         return await AX.get_link(user.id)
 
     async def unlink(self, user) -> bool:
         removed = await AX.delete_link(user.id)
+        await AX.delete_history(user.id)
         await self.sync_roles(user.id, None)
         return removed
 
@@ -580,6 +673,7 @@ class ApexLinkCog(commands.Cog):
             await AX.touch(row["user_id"], now)  # 見つからないなど: しばらく取り直さない
             return False
         await AX.update_data(row["user_id"], data, now)
+        await AX.add_history(row["user_id"], data, now)
         await self.sync_roles(row["user_id"], data)
         return True
 
@@ -648,7 +742,31 @@ class ApexLinkCog(commands.Cog):
             who = "あなたは" if member.id == interaction.user.id else f"{member.display_name} さんは"
             return await interaction.response.send_message(
                 f"{e('alert')}{who}まだ Apex を連携していません。Apex 連携ボードの「連携・変更」か `/apex link` から登録できます。", ephemeral=True)
-        await interaction.response.send_message(embed=stats_embed(member, link, time.time()), ephemeral=ephemeral)
+        await interaction.response.defer(ephemeral=ephemeral, thinking=True)
+        now = time.time()
+        # 自分のを見るときは、古ければ今の情報に取り直す（前回の試合を反映するため）
+        if member.id == interaction.user.id and self.api.enabled and now - (link.get("fetched_at") or 0) > STATS_REFRESH_AGE:
+            try:
+                await asyncio.wait_for(self.refresh_one(link), 15)
+                link = await AX.get_link(member.id)
+            except (AX.ApexError, asyncio.TimeoutError):
+                pass  # 取れなければ前の情報で出す
+        now = time.time()
+        season = await self._quiet(self.info.season, 5)
+        split_start = None
+        if season:
+            split_start = season["split_at"] if season["split"] >= 2 and season["split_at"] else season["start"]
+        chart_from = now - 14 * 86400
+        history = await AX.get_history(member.id, min(chart_from, split_start or chart_from))
+        embed = stats_embed(member, link, now, history, split_start)
+        points = AX.rp_points(history, chart_from)
+        kwargs = {}
+        if len(points) >= 2:
+            png = await asyncio.to_thread(AC.render_rp_history, points, chart_from, now)
+            kwargs["file"] = discord.File(io.BytesIO(png), filename="apex_rp.png")
+            embed.set_image(url="attachment://apex_rp.png")
+            embed.description += "\n-# グラフは 14 日間の RP"
+        await interaction.followup.send(embed=embed, view=StatsView(self, member), ephemeral=ephemeral, **kwargs)
 
     async def send_ranking(self, interaction: discord.Interaction, by: str, ephemeral: bool):
         rows = await self.guild_rows(interaction.guild)
