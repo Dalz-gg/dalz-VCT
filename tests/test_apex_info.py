@@ -329,6 +329,6 @@ def test_info_board_buttons():
         labels = [c.label for c in view.children]
         assert labels == ["シーズン", "マップ", "プレデター", "ランク分布", "サーバー", "ランダム"]
         assert all(c.style == cog.discord.ButtonStyle.secondary and c.custom_id for c in view.children)
-        assert [c.row for c in view.children] == [0, 0, 0, 1, 1, 1]
+        assert [c.row for c in view.children] == [0, 0, 1, 1, 2, 2]  # スマホで折り返さないよう 1 段に 2 つ
 
     asyncio.run(main())
