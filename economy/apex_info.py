@@ -29,9 +29,10 @@ DISTRIBUTION_URL = f"{ALS}/game-stats/ranked-distribution"
 PREDATOR_PAGE_URL = f"{ALS}/points-for-predator"
 SERVERS_PAGE_URL = ALS
 SEASON_URL = "https://api.jumpmaster.xyz/seasons/Current?version=2"
+SEASON_PAGE_URL = "https://www.ea.com/ja/games/apex-legends/apex-legends/seasons/{slug}"  # 公式サイトのシーズンのページ（画像を取る）
 CREDIT = f"Data from [apexlegendsstatus.com]({ALS})"
 
-TTL = {"season": 3600, "servers": 180, "predator": 1800, "history": 3 * 3600, "distribution": 3 * 3600}
+TTL = {"season": 3600, "servers": 180, "predator": 1800, "history": 3 * 3600, "distribution": 3 * 3600, "season_art": 12 * 3600}
 STALE_OK = 12 * 3600   # 取り直しに失敗したら、この時間までは前のデータを出す
 JST = datetime.timezone(datetime.timedelta(hours=9))
 
@@ -243,6 +244,33 @@ def top_percent(dist: dict, rank_name: str) -> float | None:
 # ==========================================
 # 取ってくる（しばらく使い回す）
 # ==========================================
+OG_IMAGE_RE = re.compile(r'<meta\s+(?:content="([^"]+)"\s+property="og:image"|property="og:image"\s+content="([^"]+)")')
+
+
+def season_slug(season: dict) -> str:
+    """公式サイトのシーズンのページの名前（例: cipher）"""
+    url = (season.get("url") or "").rstrip("/")
+    if url:
+        return url.rsplit("/", 1)[-1].lower()
+    return re.sub(r"[^a-z0-9]+", "-", str(season.get("title", "")).lower()).strip("-")
+
+
+def parse_og_image(page: str) -> str:
+    m = OG_IMAGE_RE.search(page)
+    if not m:
+        raise InfoError("シーズンの画像が見つかりませんでした。")
+    return html.unescape(m.group(1) or m.group(2))
+
+
+def master_floor(history: dict | None, since: datetime.date | None) -> int | None:
+    """マスターになる RP。スプリットの始めはどの機種もボーダー＝マスターの RP なので、since 以降でいちばん低い値"""
+    if not history or not since:
+        return None
+    values = [v for day, *vals in zip(history["dates"], *history["series"].values()) if day >= since
+              for v in vals if v]
+    return min(values) if values else None
+
+
 class ApexInfo:
     def __init__(self, key: str | None = None):
         self.key = (os.environ.get("APEX_API_KEY", "") if key is None else key).strip()
@@ -284,7 +312,7 @@ class ApexInfo:
         async with lock:
             now = self.clock()
             hit = self.cache.get(name)
-            if hit and now - hit[0] < TTL[name]:
+            if hit and now - hit[0] < TTL[name.split(":")[0]]:
                 return hit[1]
             try:
                 value = await load()
@@ -325,6 +353,14 @@ class ApexInfo:
             today = datetime.datetime.fromtimestamp(self.clock(), JST).date()
             return parse_history(await self._fetch(PREDATOR_HISTORY_URL), today)
         return await self._cached("history", load)
+
+    async def season_art(self, season: dict) -> str:
+        """今のシーズンの画像の URL（公式サイトのシーズンのページの og:image）"""
+        slug = season_slug(season)
+
+        async def load():
+            return parse_og_image(await self._fetch(SEASON_PAGE_URL.format(slug=slug), as_json=False))
+        return await self._cached(f"season_art:{slug}", load)
 
     async def distribution(self) -> dict:
         async def load():

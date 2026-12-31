@@ -34,7 +34,7 @@ VCT ファンの Discord コミュニティ用 BOT。サイト（Dalz-gg/VCT）�
 - FP は買えない・お金に換えられない・現実の景品と交換できない。この前提を崩す機能は作らない。
 
 ## コミットしてはいけないもの
-`.env`、`tailscale/state/`、`*.db`、`data/*.json`、`data/shop/`、`data/dashboard_uploads/`、`data/font.ttf`
+`.env`、`tailscale/state/`、`*.db`、`data/*.json`、`data/shop/`、`data/dashboard_uploads/`、`data/apex_images/`、`data/font.ttf`
 （運営者のサーバーのフォルダの場所も書かない。compose では変数にしてある）
 
 ## コマンドの決まりごと

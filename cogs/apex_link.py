@@ -19,6 +19,7 @@ from discord.ext import commands, tasks
 from economy import apex_charts as AC
 from economy import apex_info as AI
 from economy import apex_link as AX
+from economy import apex_images as AIMG
 from economy import apex_random as AR
 from economy import features, settings
 from economy.emojis import e, pe, set_emojis
@@ -29,7 +30,7 @@ REFRESH_TICK = 20         # 秒ごとに 1 人ずつ取り直す
 MANUAL_REFRESH_COOLDOWN = 60
 MANUAL_REFRESH_MAX = 5
 RANKING_SIZE = 15
-BOARD_REFRESH_MINUTES = 10  # 固定ボードの中身を書き換える間隔
+BOARD_REFRESH_MINUTES = 60  # インフォボード（シーズン名と画像）を書き換える間隔
 # 色の印はすべて BOT のカスタム絵文字（economy/emoji_art.py）。Discord の標準の絵文字は使わない
 STATUS_ICON = {"playing": "st_play", "lobby": "st_lobby", "offline": "st_off"}
 SERVER_ICON = {"UP": "st_ok", "SLOW": "st_slow", "DOWN": "st_down", "OVERLOADED": "st_down", "UNKNOWN": "st_unknown"}
@@ -204,6 +205,12 @@ def predator_embed(current: dict | None, history: dict | None, season: dict | No
     lines = [f"## {e('rank_predator')}プレデターのボーダー"]
     head = f"シーズン{season['number']} スプリット{season['split']} ・ " if season else ""
     lines.append(f"-# {head}機種ごとに、上位750人に入るのに必要な RP")
+    floor = None
+    if season:
+        split_start = season["split_at"] if season["split"] >= 2 and season["split_at"] else season["start"]
+        floor = AI.master_floor(history, _jst_date(split_start))
+    if floor:
+        lines.append(f"-# マスターは {floor:,} RP から")
     for row in predator_rows(current, history):
         sub = []
         if row["diff"]:
@@ -211,6 +218,8 @@ def predator_embed(current: dict | None, history: dict | None, season: dict | No
         if row["masters"]:
             sub.append(f"マスター以上 {row['masters']:,}人")
         lines += ["", f"{e(PLATFORM_ICON[row['code']])}**{AI.PLATFORM_NAMES[row['code']]}**　**{row['rp']:,} RP**"]
+        if floor:
+            lines.append(f"マスターから **+{max(0, row['rp'] - floor):,} RP**")
         if sub:
             lines.append("-# " + " ・ ".join(sub))
     lines.append("")
@@ -244,35 +253,16 @@ def distribution_embed(dist: dict, mine: dict | None = None) -> discord.Embed:
     return discord.Embed(description="\n".join(lines), color=COLOR)
 
 
-def board_embed(season: dict | None, servers: dict | None, predator: list[dict] | None, now: float) -> discord.Embed:
-    """Apex インフォボード（チャンネルに固定する、全体の情報のまとめ）"""
-    lines = [f"## {e('crosshair')}APEX INFO", "-# 下のボタンを押すと、あなただけに詳しく表示されます", ""]
+def board_embed(season: dict | None, image: str | None = None) -> discord.Embed:
+    """Apex インフォボード（チャンネルに固定する）。細かい情報は載せず、今のシーズンの名前と画像だけ"""
+    lines = [f"## {e('crosshair')}APEX INFO"]
     if season:
-        end = season["ranked_end"] or season["end"]
-        lines.append(f"{e('calendar')}**シーズン{season['number']}「{season['title']}」**")
-        lines.append(f"-# ランク スプリット {season['split']} ・ ランク終了まで あと {days_left(end, now)} 日")
-    else:
-        lines += [f"{e('calendar')}**シーズン**", "-# 今は取れませんでした"]
-    lines.append("")
-    if servers:
-        problems = AI.server_problems(servers)
-        if problems:
-            worst = _worst([st for _, regions in servers["services"] for _, st, _ in regions] + [st for _, st in servers["platforms"]])
-            lines.append(f"{e(SERVER_ICON[worst])}**サーバー**　正常でないところが {len(problems)} か所")
-            lines += [f"-# {p}" for p in problems[:3]]
-        else:
-            lines.append(f"{e('st_ok')}**サーバー**　すべて正常")
-    else:
-        lines.append(f"{e('st_unknown')}**サーバー**　今は取れませんでした")
-    lines.append("")
-    lines.append(f"{e('rank_predator')}**プレデターのボーダー**")
-    if predator:
-        cells = [f"{e(PLATFORM_ICON[r['code']])}`{r['rp']:,}`" for r in predator]
-        lines += ["　".join(cells[i:i + 2]) for i in range(0, len(cells), 2)]
-    else:
-        lines.append("-# 今は取れませんでした")
-    lines += ["", f"-# {BOARD_REFRESH_MINUTES}分ごとに自動で更新 ・ 最終更新 <t:{int(now)}:R>", f"-# {AI.CREDIT}"]
-    return discord.Embed(description="\n".join(lines), color=COLOR)
+        lines.append(f"### シーズン{season['number']}「{season['title']}」")
+    lines.append("-# 下のボタンを押すと、あなただけに表示されます")
+    embed = discord.Embed(description="\n".join(lines), color=COLOR)
+    if image:
+        embed.set_image(url=image)
+    return embed
 
 
 # ------------------------------------------------------------ ランダム
@@ -281,63 +271,35 @@ RANDOM_TITLE = {"legend": "レジェンド", "weapon": "武器", "map": "マッ�
 
 
 def random_menu_embed() -> discord.Embed:
-    return discord.Embed(description="\n".join([
-        f"## {e('dice')}ランダム",
-        "下のボタンで、ランダムに選ぶものを決めてください。",
-        "",
-        f"{e('users')}**レジェンド**",
-        f"-# {len(AR.LEGENDS)}人から1人",
-        f"{e('crosshair')}**武器**",
-        f"-# {len(AR.WEAPONS)}種類から1つ",
-        f"{e('map')}**マップ**",
-        f"-# {len(AR.MAPS)}つから1つ",
-        f"{e('dice')}**ロードアウト**",
-        "-# レジェンド・武器2つ・マップをまとめて",
-        "",
-        "-# 何回でも押し直せます。結果は「みんなに見せる」でチャンネルに出せます",
-    ]), color=COLOR)
+    return discord.Embed(description=f"## {e('dice')}ランダム\n下のボタンで、ランダムに選ぶものを決めてください。", color=COLOR)
 
 
-def pick_embed(category: str, item: AR.Pick) -> discord.Embed:
-    embed = discord.Embed(description="\n".join([
-        f"### {e(RANDOM_ICON[category])}{RANDOM_TITLE[category]}",
-        f"# {item.ja}",
-        f"-# {item.kind} ・ {item.en}",
-        f"-# {AR.CREDIT[category]}",
-    ]), color=COLOR)
-    embed.set_image(url=item.image)
+def pick_embed(category: str, item: AR.Pick, image: str | None) -> discord.Embed:
+    embed = discord.Embed(description=f"### {e(RANDOM_ICON[category])}{RANDOM_TITLE[category]}\n# {item.ja}", color=COLOR)
+    if image:
+        embed.set_image(url=image)
     return embed
 
 
-def loadout_embeds(load: dict) -> list[discord.Embed]:
+def loadout_embeds(load: dict, images: dict) -> list[discord.Embed]:
+    """images: Pick → 画像（attachment:// か URL）"""
     legend, (w1, w2), stage = load["legend"], load["weapons"], load["map"]
     head = discord.Embed(description="\n".join([
         f"## {e('dice')}ロードアウト",
-        "",
         f"{e('users')}**{legend.ja}**",
-        f"-# {legend.kind} ・ {legend.en}",
         f"{e('crosshair')}**{w1.ja}**",
-        f"-# {w1.kind} ・ {w1.en}",
         f"{e('crosshair')}**{w2.ja}**",
-        f"-# {w2.kind} ・ {w2.en}",
         f"{e('map')}**{stage.ja}**",
-        f"-# {stage.en}",
-        "",
-        "-# 画像: EA（ea.com）・Apex Legends Wiki（apexlegends.fandom.com）",
     ]), color=COLOR)
-    head.set_thumbnail(url=legend.image)
-    images = []
+    if images.get(legend):
+        head.set_thumbnail(url=images[legend])
+    embeds = [head]
     for item in (w1, w2, stage):
         em = discord.Embed(description=f"-# {item.ja}", color=COLOR)
-        em.set_image(url=item.image)
-        images.append(em)
-    return [head, *images]
-
-
-def random_result(category: str) -> list[discord.Embed]:
-    if category == "loadout":
-        return loadout_embeds(AR.loadout())
-    return [pick_embed(category, AR.pick(category))]
+        if images.get(item):
+            em.set_image(url=images[item])
+        embeds.append(em)
+    return embeds
 
 
 def panel_embed() -> discord.Embed:
@@ -448,17 +410,15 @@ async def build_panel(bot, channel):
 class RandomView(discord.ui.View):
     """ランダムのボード（押した人だけに見える）。押すたびに結果を書き換える"""
 
-    def __init__(self, user_id: int):
+    def __init__(self, cog: "ApexLinkCog"):
         super().__init__(timeout=900)
-        self.user_id = user_id
-        self.result: list[discord.Embed] | None = None
-        set_emojis(self, legend_btn="users", weapon_btn="crosshair", map_btn="map", loadout_btn="dice", share_btn="megaphone")
-        self.share_btn.disabled = True
+        self.cog = cog
+        set_emojis(self, legend_btn="users", weapon_btn="crosshair", map_btn="map", loadout_btn="dice")
 
     async def roll(self, interaction: discord.Interaction, category: str):
-        self.result = random_result(category)
-        self.share_btn.disabled = False
-        await interaction.response.edit_message(embeds=self.result, view=self)
+        await interaction.response.defer()
+        embeds, files = await self.cog.random_result(category)
+        await interaction.edit_original_response(embeds=embeds, attachments=files, view=self)
 
     @discord.ui.button(label="レジェンド", style=discord.ButtonStyle.secondary)
     async def legend_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -476,20 +436,13 @@ class RandomView(discord.ui.View):
     async def loadout_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self.roll(interaction, "loadout")
 
-    @discord.ui.button(label="みんなに見せる", style=discord.ButtonStyle.danger, row=1)
-    async def share_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        if not self.result:
-            return await interaction.response.send_message(f"{e('alert')}先に、選ぶものを押してください。", ephemeral=True)
-        await interaction.response.send_message(f"{interaction.user.mention} のランダムの結果", embeds=self.result,
-                                                allowed_mentions=discord.AllowedMentions.none())
-
 
 class ApexBoardView(discord.ui.View):
-    """Apex インフォボードのボタン（結果は押した人だけに出す）。4 つは以前の連携パネルと同じ custom_id"""
+    """Apex インフォボードのボタン（結果は押した人だけに出す）。プレデターは /apex predator だけ"""
 
     def __init__(self):
         super().__init__(timeout=None)
-        set_emojis(self, season_btn="calendar", dist_btn="chart", predator_btn="rank_predator", servers_btn="server", random_btn="dice")
+        set_emojis(self, season_btn="calendar", dist_btn="chart", servers_btn="server", random_btn="dice")
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         return not await features.deny(interaction, "apex")
@@ -505,15 +458,11 @@ class ApexBoardView(discord.ui.View):
     async def dist_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self.cog(interaction).send_distribution(interaction, ephemeral=True)
 
-    @discord.ui.button(label="プレデター", style=discord.ButtonStyle.secondary, custom_id="apex_panel:predator")
-    async def predator_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await self.cog(interaction).send_predator(interaction, ephemeral=True)
-
     @discord.ui.button(label="サーバー", style=discord.ButtonStyle.secondary, custom_id="apex_panel:servers")
     async def servers_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self.cog(interaction).send_servers(interaction, ephemeral=True)
 
-    @discord.ui.button(label="ランダム", style=discord.ButtonStyle.danger, custom_id="apex_board:random")
+    @discord.ui.button(label="ランダム", style=discord.ButtonStyle.secondary, custom_id="apex_board:random")
     async def random_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self.cog(interaction).open_random(interaction)
 
@@ -521,8 +470,8 @@ class ApexBoardView(discord.ui.View):
 @sticky_panel("apex_board", "Apex インフォボード")
 async def build_board(bot, channel):
     cog = bot.get_cog("ApexLinkCog")
-    embed = await cog.board() if cog else board_embed(None, None, None, time.time())
-    return {"embed": embed, "view": ApexBoardView()}
+    embed, file = await cog.board() if cog else (board_embed(None), None)
+    return {"embed": embed, "view": ApexBoardView(), **({"file": file} if file else {})}
 
 
 class OnlineRefreshView(discord.ui.View):
@@ -553,6 +502,7 @@ class ApexLinkCog(commands.Cog):
         self.manual_refresh: dict[int, float] = {}  # サーバー → 最後に「更新」を押した時刻
         self.info = AI.ApexInfo()
         self.images: dict[str, tuple[float, bytes]] = {}  # 画像（データを取った時刻が同じなら使い回す）
+        self.images_store = AIMG.ImageStore()  # ランダム・シーズンの画像（取ってきて保存したもの）
 
     async def cog_load(self):
         removed = await AX.delete_pending()  # 以前の「確認中」の受付（名前では見つからなかったもの）を片付ける
@@ -560,11 +510,14 @@ class ApexLinkCog(commands.Cog):
             print(f"[ApexLink] 確認中のままだった連携 {removed} 件を片付けました（UID で連携し直してもらう）")
         self.refresher.start()
         self.board_updater.start()
+        self.warm_task = asyncio.create_task(self.images_store.warm(p.image for items in AR.CATEGORIES.values() for p in items))
 
     async def cog_unload(self):
         self.refresher.cancel()
         self.board_updater.cancel()
+        self.warm_task.cancel()
         await self.api.close()
+        await self.images_store.close()
         await self.info.close()
 
     # ------------------------------------------------------------ 連携・ロール（ダッシュボードからも使う）
@@ -769,7 +722,27 @@ class ApexLinkCog(commands.Cog):
         await self._info_reply(interaction, ephemeral, build)
 
     async def open_random(self, interaction: discord.Interaction):
-        await interaction.response.send_message(embed=random_menu_embed(), view=RandomView(interaction.user.id), ephemeral=True)
+        await interaction.response.send_message(embed=random_menu_embed(), view=RandomView(self), ephemeral=True)
+
+    async def _attach(self, url: str, name: str) -> tuple[str | None, discord.File | None]:
+        """画像を BOT が取ってきてファイルにする（取れなければ URL のまま渡す）"""
+        got = await self.images_store.get(url)
+        if not got:
+            return url, None
+        data, ext = got
+        filename = f"{name}.{ext}"
+        return f"attachment://{filename}", discord.File(io.BytesIO(data), filename=filename)
+
+    async def random_result(self, category: str) -> tuple[list[discord.Embed], list[discord.File]]:
+        if category == "loadout":
+            load = AR.loadout()
+            items = [load["legend"], *load["weapons"], load["map"]]
+            got = await asyncio.gather(*(self._attach(p.image, f"pick{i}") for i, p in enumerate(items)))
+            images = {p: ref for p, (ref, _) in zip(items, got)}
+            return loadout_embeds(load, images), [f for _, f in got if f]
+        item = AR.pick(category)
+        ref, file = await self._attach(item.image, "pick")
+        return [pick_embed(category, item, ref)], [file] if file else []
 
     # ------------------------------------------------------------ Apex インフォボード（固定）
     async def _quiet(self, load, seconds: float = 8):
@@ -778,27 +751,30 @@ class ApexLinkCog(commands.Cog):
         except (AI.InfoError, asyncio.TimeoutError):
             return None
 
-    async def board(self) -> discord.Embed:
+    async def board(self) -> tuple[discord.Embed, discord.File | None]:
         season = await self._quiet(self.info.season)
-        servers = await self._quiet(self.info.servers) if self.info.key else None
-        current = await self._quiet(self.info.predator) if self.info.key else None
-        history = await self._quiet(self.info.history) if not current else None
-        rows = predator_rows(current, history) if (current or history) else None
-        return board_embed(season, servers, rows, time.time())
+        file = ref = None
+        if season:
+            art = await self._quiet(lambda: self.info.season_art(season))
+            if art:
+                ref, file = await self._attach(art, "season")
+        return board_embed(season, ref), file
 
     @tasks.loop(minutes=BOARD_REFRESH_MINUTES)
     async def board_updater(self):
+        """インフォボードの中身（シーズン名・画像）とボタンの並びを新しくする"""
         sticky = self.bot.get_cog("StickyCog")
         boards = [p for p in (sticky.panels.values() if sticky else []) if p["kind"] == "apex_board" and p.get("message_id")]
         if not boards:
             return
-        embed = await self.board()
         for panel in boards:
             channel = self.bot.get_channel(panel["channel_id"])
             if not channel or not await features.is_on(channel.guild.id, "apex"):
                 continue
+            embed, file = await self.board()  # ファイルは送るたびに作り直す（中身は保存したものを使い回す）
             try:
-                await channel.get_partial_message(panel["message_id"]).edit(embed=embed, view=ApexBoardView())  # ボタンの並びも新しくする
+                await channel.get_partial_message(panel["message_id"]).edit(
+                    embed=embed, view=ApexBoardView(), attachments=[file] if file else [])
             except discord.HTTPException:
                 pass  # 送り直しの途中で消えたなど。次の回に任せる
 

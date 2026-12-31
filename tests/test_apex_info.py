@@ -182,14 +182,26 @@ def test_embeds_have_no_fields():
 def test_board_and_season_card():
     from cogs import apex_link as cog
     season = AI.parse_season(SEASON)
-    rows = cog.predator_rows(AI.parse_predator(PREDATOR), None)
-    em = cog.board_embed(season, AI.parse_servers(SERVERS), rows, 6000)
-    assert not em.fields and "APEX INFO" in em.description and "21,000" in em.description
-    assert "2 か所" in em.description and "apexlegendsstatus.com" in em.description
-    empty = cog.board_embed(None, None, None, 6000)
-    assert empty.description.count("取れませんでした") == 3
+    em = cog.board_embed(season, "attachment://season.jpg")
+    assert not em.fields and "APEX INFO" in em.description and "シーズン99「Test」" in em.description
+    assert em.image.url == "attachment://season.jpg" and "RP" not in em.description  # 細かい情報は載せない
+    assert cog.board_embed(None).description
     img = Image.open(io.BytesIO(AC.render_season(season, 6000)))
     assert img.size == (900, 420)
+
+
+def test_season_art_and_master_floor():
+    page = '<head><meta content="https://img.example.com/s99.jpg?a=1&amp;b=2" property="og:image"/></head>'
+    assert AI.parse_og_image(page) == "https://img.example.com/s99.jpg?a=1&b=2"
+    assert AI.season_slug(AI.parse_season(SEASON)) == "s99"
+    history = {"dates": [datetime.date(2030, 1, d) for d in (1, 2, 3)],
+               "series": {"PC": [30000, 16000, 16500], "PS4": [25000, None, 16000]}}
+    assert AI.master_floor(history, datetime.date(2030, 1, 2)) == 16000
+    assert AI.master_floor(history, None) is None
+    from cogs import apex_link as cog
+    season = dict(AI.parse_season(SEASON), split_at=int(datetime.datetime(2030, 1, 2, tzinfo=AI.JST).timestamp()))
+    em = cog.predator_embed({"PC": {"rp": 18175}}, history, season)
+    assert "マスターは 16,000 RP" in em.description and "マスターから **+2,175 RP**" in em.description
 
 
 def test_no_default_emoji_in_apex_screens():
@@ -213,16 +225,67 @@ def test_random_data_and_embeds():
     from economy import apex_random as AR
     from cogs import apex_link as cog
     assert len(AR.LEGENDS) >= 28 and len(AR.WEAPONS) >= 29 and len(AR.MAPS) >= 6
+    assert {"Olympus", "E-District"} <= {p.ja for p in AR.MAPS}  # マップは英語のまま
     for items in AR.CATEGORIES.values():
         assert len({p.ja for p in items}) == len(items)  # 同じ名前が無い
         for p in items:
             assert p.ja and p.en and p.kind and p.image.startswith("https://")
-    rng = random.Random(1)
-    load = AR.loadout(rng)
+    load = AR.loadout(random.Random(1))
     assert load["weapons"][0] != load["weapons"][1]
-    for category in ("legend", "weapon", "map"):
-        [em] = cog.random_result(category)
-        assert not em.fields and em.image.url.startswith("https://") and "# " in em.description
-    embeds = cog.random_result("loadout")
-    assert len(embeds) == 4 and embeds[0].thumbnail.url and all(em.image.url for em in embeds[1:])
-    assert not cog.random_menu_embed().fields
+    em = cog.pick_embed("legend", AR.LEGENDS[0], "attachment://pick.jpg")
+    assert not em.fields and em.image.url == "attachment://pick.jpg" and AR.LEGENDS[0].en not in em.description
+    embeds = cog.loadout_embeds(load, {p: "attachment://x.png" for p in [load["legend"], *load["weapons"], load["map"]]})
+    assert len(embeds) == 4 and embeds[0].thumbnail.url and all(e.image.url for e in embeds[1:])
+    menu = cog.random_menu_embed().description
+    assert "下のボタンで、ランダムに選ぶものを決めてください。" in menu and "みんな" not in menu
+
+
+def test_random_result_uses_attachments_and_falls_back():
+    from economy import apex_random as AR
+    from cogs import apex_link as cog
+
+    class Store:
+        def __init__(self, ok):
+            self.ok = ok
+
+        async def get(self, url):
+            return (b"img", "png") if self.ok else None
+
+    fake = cog.ApexLinkCog.__new__(cog.ApexLinkCog)
+
+    async def main():
+        fake.images_store = Store(True)
+        embeds, files = await fake.random_result("loadout")
+        assert len(files) == 4 and embeds[1].image.url.startswith("attachment://")
+        fake.images_store = Store(False)  # 取れないときは URL のまま
+        embeds, files = await fake.random_result("weapon")
+        assert not files and embeds[0].image.url.startswith("https://")
+
+    asyncio.run(main())
+
+
+def test_image_store_shrinks_and_caches(tmp_path):
+    from economy import apex_images as AIMG
+    store = AIMG.ImageStore(str(tmp_path))
+    big = io.BytesIO()
+    Image.new("RGB", (2000, 1000), (200, 0, 0)).save(big, "PNG")
+    calls = []
+
+    async def fake_download(url):
+        calls.append(url)
+        return big.getvalue()
+
+    store._download = fake_download
+
+    async def main():
+        data, ext = await store.get("https://example.com/a.png")
+        assert ext == "jpg" and Image.open(io.BytesIO(data)).width == AIMG.MAX_WIDTH
+        store.memory.clear()
+        assert await store.get("https://example.com/a.png") and len(calls) == 1  # 保存したものを使う
+
+        async def broken(url):
+            raise ValueError("x")
+        store._download = broken
+        assert await store.get("https://example.com/b.png") is None
+
+    asyncio.run(main())

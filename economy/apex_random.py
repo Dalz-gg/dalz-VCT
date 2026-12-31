@@ -1,7 +1,7 @@
 """Apex のランダム（レジェンド・武器・マップをランダムに選ぶ）。
 
-名前はゲームの日本語版の正式な名前（訳さない）。英語名は小さく添える。
-画像はリンクで出す（リポジトリには入れない）:
+名前は、レジェンドと武器はゲームの日本語版の正式な名前（訳さない）、マップは英語のまま。
+画像は BOT が取ってきて送る（economy/apex_images.py。リポジトリには入れない）。取ってくる先:
 - レジェンド・マップ: EA の公式サイト（ea.com/ja のキャラクター・マップのページ）の画像
 - 武器: Apex Legends Wiki（apexlegends.fandom.com）の標準の見た目の画像
 新しいレジェンド・武器・マップが出たら、下の一覧に足す（名前は公式サイト・ゲーム内の表記に合わせる）。
@@ -13,7 +13,7 @@ from typing import NamedTuple
 
 
 class Pick(NamedTuple):
-    ja: str        # 日本語版の名前
+    ja: str        # 表示する名前（レジェンド・武器は日本語版の名前、マップは英語）
     en: str        # 英語版の名前
     kind: str      # レジェンドのクラス・武器の種類・モード
     image: str     # 画像の URL
@@ -83,20 +83,15 @@ WEAPONS = [
 ]
 
 MAPS = [
-    Pick("キングスキャニオン", "Kings Canyon", "バトルロイヤル", "https://drop-assets.ea.com/images/2106fDsHrzPvx15EpUCHSe/fff15d2bdc1d278fe8b762ec81db10f6/apex-media-maps-kings-canyon-xl-l-m1.jpg?im=AspectCrop=(16,9),xPosition=0.5,yPosition=0.5;Resize=(960)"),
-    Pick("ワールズエッジ", "World's Edge", "バトルロイヤル", "https://drop-assets.ea.com/images/4suIbEk14qVTpGEOh0Zt9Q/72c2062cd32f22447beff2b5ed4ed58f/apex-media-maps-worlds-edge-xl-l-m.jpg?im=AspectCrop=(16,9),xPosition=0.5,yPosition=0.5;Resize=(960)"),
-    Pick("オリンパス", "Olympus", "バトルロイヤル", "https://drop-assets.ea.com/images/1nbiZcYKD5exXWgecxZWNf/8af1c5a04b16e7c4e169dd421ada34ad/Apex_Maps-Olympus-1x1.jpg?im=AspectCrop=(16,9),xPosition=0.5,yPosition=0.5;Resize=(960)"),
-    Pick("ストームポイント", "Storm Point", "バトルロイヤル", "https://drop-assets.ea.com/images/1ZnzgvuwhHfVgbNGphL7OR/0e76b2875665ffc375f2d95e28dafd44/apex-media-maps-storm-point-xl-l-m.jpg?im=AspectCrop=(16,9),xPosition=0.5,yPosition=0.5;Resize=(960)"),
-    Pick("ブロークンムーン", "Broken Moon", "バトルロイヤル", "https://drop-assets.ea.com/images/3L05Q850J60jdpnzaMqi6n/b6ab5093e5bff08a84327e929b4ca2e0/apex-media-maps-broken-moon-xl-l-m.jpg?im=AspectCrop=(16,9),xPosition=0.5,yPosition=0.5;Resize=(960)"),
-    Pick("E地区", "E-District", "バトルロイヤル", "https://drop-assets.ea.com/images/6NXmn5uRFXPffRFWd64YjD/808cd2ad017acdf363b16274357d11df/apex-media-maps-e-district-xl.jpg?im=AspectCrop=(16,9),xPosition=0.5,yPosition=0.5;Resize=(960)"),
+    Pick("Kings Canyon", "Kings Canyon", "バトルロイヤル", "https://drop-assets.ea.com/images/2106fDsHrzPvx15EpUCHSe/fff15d2bdc1d278fe8b762ec81db10f6/apex-media-maps-kings-canyon-xl-l-m1.jpg?im=AspectCrop=(16,9),xPosition=0.5,yPosition=0.5;Resize=(960)"),
+    Pick("World's Edge", "World's Edge", "バトルロイヤル", "https://drop-assets.ea.com/images/4suIbEk14qVTpGEOh0Zt9Q/72c2062cd32f22447beff2b5ed4ed58f/apex-media-maps-worlds-edge-xl-l-m.jpg?im=AspectCrop=(16,9),xPosition=0.5,yPosition=0.5;Resize=(960)"),
+    Pick("Olympus", "Olympus", "バトルロイヤル", "https://drop-assets.ea.com/images/1nbiZcYKD5exXWgecxZWNf/8af1c5a04b16e7c4e169dd421ada34ad/Apex_Maps-Olympus-1x1.jpg?im=AspectCrop=(16,9),xPosition=0.5,yPosition=0.5;Resize=(960)"),
+    Pick("Storm Point", "Storm Point", "バトルロイヤル", "https://drop-assets.ea.com/images/1ZnzgvuwhHfVgbNGphL7OR/0e76b2875665ffc375f2d95e28dafd44/apex-media-maps-storm-point-xl-l-m.jpg?im=AspectCrop=(16,9),xPosition=0.5,yPosition=0.5;Resize=(960)"),
+    Pick("Broken Moon", "Broken Moon", "バトルロイヤル", "https://drop-assets.ea.com/images/3L05Q850J60jdpnzaMqi6n/b6ab5093e5bff08a84327e929b4ca2e0/apex-media-maps-broken-moon-xl-l-m.jpg?im=AspectCrop=(16,9),xPosition=0.5,yPosition=0.5;Resize=(960)"),
+    Pick("E-District", "E-District", "バトルロイヤル", "https://drop-assets.ea.com/images/6NXmn5uRFXPffRFWd64YjD/808cd2ad017acdf363b16274357d11df/apex-media-maps-e-district-xl.jpg?im=AspectCrop=(16,9),xPosition=0.5,yPosition=0.5;Resize=(960)"),
 ]
 
 CATEGORIES = {"legend": LEGENDS, "weapon": WEAPONS, "map": MAPS}
-CREDIT = {
-    "legend": "画像: EA（ea.com）",
-    "weapon": "画像: Apex Legends Wiki（apexlegends.fandom.com）",
-    "map": "画像: EA（ea.com）",
-}
 
 
 def pick(category: str, rng: random.Random | None = None) -> Pick:
