@@ -23,6 +23,7 @@ from PIL import Image
 
 from economy import achievements as ach_mod
 from economy import antispam
+from economy import twitch_notify as TN
 from economy import config, features, member_admin, rank_roles, shop_admin
 from economy import polls as PL
 from economy import apex_link as AX
@@ -204,6 +205,9 @@ class Dashboard:
             web.get("/api/guilds/{gid}/antispam", self.get_antispam),
             web.put("/api/guilds/{gid}/antispam", self.set_antispam),
             web.post("/api/guilds/{gid}/antispam/test", self.test_antispam),
+            web.get("/api/guilds/{gid}/twitch", self.get_twitch),
+            web.put("/api/guilds/{gid}/twitch", self.set_twitch),
+            web.post("/api/guilds/{gid}/twitch/test", self.test_twitch),
             web.get("/api/guilds/{gid}/discord", self.discord_settings),
             web.patch("/api/guilds/{gid}/discord", self.set_discord_settings),
             web.post("/api/guilds/{gid}/discord/image", self.set_discord_image),
@@ -855,6 +859,84 @@ class Dashboard:
             raise _http_error(400, f"送れませんでした（{err.text or err.status}）。BOTの権限を確認してください。")
         await self.log(guild, member, "設定", f"荒らし対策のログを試しに送信: #{log.name}")
         return ok(message=f"#{log.name} に試しのお知らせを送りました。")
+
+    # ==========================================
+    # API: Twitch の配信通知（economy/twitch_notify.py・cogs/twitch_notify.py）
+    # ==========================================
+    def _twitch_cog(self):
+        return self.bot.get_cog("TwitchNotifyCog")
+
+    async def _twitch_json(self, guild) -> dict:
+        settings = await TN.get(guild.id)
+        states = await TN.states(guild.id)
+        cog = self._twitch_cog()
+        api = cog.api if cog else TN.TwitchAPI()
+        streamers = []
+        for login in settings["streamers"]:
+            st = states.get(login) or {}
+            live = bool(st.get("message_id") and not st.get("ended_at"))
+            user = (cog.user_cache.get(login) or (0, {}))[1] if cog else {}
+            streamers.append({"login": login, "name": user.get("display_name") or login, "icon": user.get("profile_image_url"),
+                              "live": live, "title": st.get("title") if live else None,
+                              "started_at": st.get("started_at") if live else None})
+        return {"settings": settings, "streamers": streamers, "default_message": TN.DEFAULT_MESSAGE,
+                "max": TN.STREAMERS_MAX, "poll_minutes": 2,
+                "api": {"ok": api.enabled, "secret": bool(api.secret), "error": cog.last_error if cog else None}}
+
+    async def get_twitch(self, request):
+        guild, _ = self.member_of(request)
+        return ok(**await self._twitch_json(guild))
+
+    async def set_twitch(self, request):
+        guild, member = self.member_of(request)
+        body = await request.json()
+        raw = body.get("settings") if isinstance(body.get("settings"), dict) else {}
+        bad = TN.invalid_names(raw.get("streamers"))
+        settings = TN.normalize(raw)
+        if settings["channel"]:
+            ch = guild.get_channel(int(settings["channel"]))
+            if not isinstance(ch, discord.TextChannel):
+                raise _http_error(400, "通知を送るチャンネルが見つかりません。選び直してください。")
+            perms = ch.permissions_for(guild.me)
+            if not (perms.view_channel and perms.send_messages and perms.embed_links):
+                raise _http_error(400, f"BOTが #{ch.name} に投稿できません。チャンネルの権限で「メッセージを送信」と「埋め込みリンク」を許可してください。")
+        elif settings["enabled"]:
+            raise _http_error(400, "通知を送るチャンネルを選んでください。")
+        if settings["role"] and not guild.get_role(int(settings["role"])):
+            settings["role"] = None
+        notes = []
+        if bad:
+            notes.append(f"読めない名前を外しました: {'、'.join(bad[:5])}")
+        cog = self._twitch_cog()
+        if cog and cog.api.enabled and settings["streamers"]:
+            try:
+                found = await cog.api.users(settings["streamers"])
+                now = time.time()
+                for login, user in found.items():
+                    cog.user_cache[login] = (now, user)
+                missing = [l for l in settings["streamers"] if l not in found]
+                if missing:
+                    notes.append(f"Twitch に見つからない名前があります: {'、'.join(missing[:5])}（つづりを確認してください）")
+            except TN.TwitchError as err:
+                notes.append(str(err))
+        await TN.save(guild.id, settings)
+        state = "有効" if settings["enabled"] else "無効"
+        await self.log(guild, member, "設定", f"Twitch 通知: {state}（配信者 {len(settings['streamers'])}人）")
+        return ok(message="Twitch 通知の設定を保存しました。", note=" ".join(notes) or None, **await self._twitch_json(guild))
+
+    async def test_twitch(self, request):
+        guild, member = self.member_of(request)
+        cog = self._twitch_cog()
+        if not cog or not cog.api.enabled:
+            raise _http_error(400, "Twitch のキーが設定されていません。運営者に TWITCH_CLIENT_ID と TWITCH_CLIENT_SECRET を入れてもらってください。")
+        try:
+            channel = await cog.send_test(guild, await TN.get(guild.id))
+        except TN.TwitchError as err:
+            raise _http_error(400, str(err))
+        except discord.HTTPException as err:
+            raise _http_error(400, f"送れませんでした（{err.text or err.status}）。BOTの権限を確認してください。")
+        await self.log(guild, member, "設定", f"Twitch 通知を試しに送信: #{channel.name}")
+        return ok(message=f"#{channel.name} に通知の見本を送りました。")
 
     async def set_notify(self, request):
         guild, member = self.member_of(request)

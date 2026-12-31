@@ -261,6 +261,26 @@ CREATE TABLE IF NOT EXISTS antispam_settings (
     guild_id TEXT PRIMARY KEY,
     data TEXT NOT NULL
 );
+-- Twitch の配信通知（economy/twitch_notify.py）。設定は 1 サーバー 1 行の JSON
+CREATE TABLE IF NOT EXISTS twitch_settings (
+    guild_id TEXT PRIMARY KEY,
+    data TEXT NOT NULL
+);
+-- 配信者ごとの今の状態（送った通知のメッセージ。終わったら書き換える）
+CREATE TABLE IF NOT EXISTS twitch_live (
+    guild_id TEXT NOT NULL,
+    login TEXT NOT NULL,           -- Twitch のユーザー名（小文字）
+    stream_id TEXT,                -- 最後に通知した配信の番号
+    channel_id TEXT,
+    message_id TEXT,
+    started_at REAL,
+    ended_at REAL,                 -- 終わったと判断した時刻（配信中は NULL）
+    seen_at REAL,                  -- 最後に配信中だと確かめた時刻
+    missed INTEGER NOT NULL DEFAULT 0,  -- 配信が見つからなかった回数（続けて見つからなければ終了）
+    title TEXT,
+    game TEXT,
+    PRIMARY KEY (guild_id, login)
+);
 -- 荒らし対策が検知・対処した記録（サーバーごとに新しい500件だけ残す）
 CREATE TABLE IF NOT EXISTS antispam_events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
