@@ -1,8 +1,12 @@
 import asyncio
 import copy
+import io
 import json
 import os
 import sys
+import types
+
+import discord
 
 sys.path.append(os.path.dirname(os.path.dirname(__file__)))
 
@@ -78,10 +82,14 @@ def test_announce_only_after_first_run(tmp_path, monkeypatch):
     cog = vct.VCTCog.__new__(vct.VCTCog)
     sent = []
 
-    async def fake_send(kind, embed):
-        sent.append((kind, embed.description))
+    async def fake_send(kind, embed, image=None):
+        sent.append((kind, embed.description, image))
+
+    async def fake_image(m):
+        return b"card"
 
     cog._send = fake_send
+    cog._result_image = fake_image
     data = load()
 
     async def run():
@@ -100,5 +108,71 @@ def test_announce_only_after_first_run(tmp_path, monkeypatch):
         await cog.announce_matches(nxt)  # 同じ状態では二度送らない
 
     asyncio.run(run())
-    assert [k for k, _ in sent] == ["start", "result"]
+    assert [s[0] for s in sent] == ["start", "result"]
     assert "`2-1`" in sent[1][1]
+    assert sent[0][2] is None and sent[1][2] == b"card"  # 画像は結果のお知らせだけ
+
+
+def _png(size=(64, 64)):
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new("RGBA", size, (255, 0, 0, 255)).save(buf, "PNG")
+    return buf.getvalue()
+
+
+def test_result_card_renders_with_and_without_logos():
+    from PIL import Image
+    from vctfan.result_card import render_result_card
+    m = load()["results"][0]
+    for logos in ({}, {m["team1"]["logo"]: _png(), m["team2"]["logo"]: b"not an image"}):
+        img = Image.open(io.BytesIO(render_result_card(m, logos)))
+        assert img.size == (1200, 630)
+    # マップ5つ・名前が長い・勝者なしでも落ちない
+    m2 = copy.deepcopy(m)
+    m2.update(winner=None, maps=[{"order": i, "name": "Map" * 20, "score1": 13, "score2": 13} for i in range(1, 6)])
+    m2["team1"]["name"] = "Very Long Team Name " * 5
+    assert Image.open(io.BytesIO(render_result_card(m2))).size == (1200, 630)
+
+
+def test_result_image_falls_back(monkeypatch):
+    import cogs.vct as vct
+    cog = vct.VCTCog.__new__(vct.VCTCog)
+    cog.session, cog._logos = None, {}
+
+    async def no_logo(session, url):
+        return None
+
+    monkeypatch.setattr(vct.client, "fetch_image", no_logo)
+    m = load()["results"][0]
+    assert asyncio.run(cog._result_image(m)).startswith(b"\x89PNG")  # ロゴが取れなくても描く
+
+    def broken(*a):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(vct.result_card, "render_result_card", broken)
+    assert asyncio.run(cog._result_image(m)) is None  # 描けなければ None（埋め込みだけで送る）
+
+
+def test_send_attaches_card_per_channel():
+    import cogs.vct as vct
+    cog = vct.VCTCog.__new__(vct.VCTCog)
+    sent = []
+
+    class Ch(discord.TextChannel):
+        async def send(self, **kw):
+            sent.append(kw)
+
+    ch = object.__new__(Ch)
+    cog.bot = types.SimpleNamespace(get_channel=lambda cid: ch)
+
+    async def targets(kind):
+        return [(1, 10, None), (2, 20, 5)]
+
+    cog._targets = targets
+    embed = discord.Embed(description="x")
+    asyncio.run(cog._send("result", embed, _png()))
+    assert len(sent) == 2 and sent[0]["file"] is not sent[1]["file"]
+    assert embed.image.url == "attachment://result.png"
+    sent.clear()
+    asyncio.run(cog._send("start", discord.Embed(description="y")))
+    assert "file" not in sent[0]

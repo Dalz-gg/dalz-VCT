@@ -78,7 +78,7 @@ Discord サーバー ─┬─ BOT「VCT FAN JP」（このリポジトリ。Pyt
 | `shop.py` | `/shop` `/customize`（プロフィールカードの着せ替え） |
 | `blackjack.py` | `/blackjack`（FP を賭ける） |
 | `predict.py` | VCT の試合予想 |
-| `vct.py` | `/vct`、ライブパネル、ニュース・試合開始・結果の自動お知らせ |
+| `vct.py` | `/vct`、ライブパネル、ニュース・試合開始・結果の自動お知らせ（結果には `vctfan/result_card.py` のカード画像を付ける。描けなければ埋め込みだけ） |
 | `intro.py` | 自己紹介 |
 | `poll.py` | 投票パネル |
 | `sticky.py` | パネルを常にチャンネルの一番下に置く |
