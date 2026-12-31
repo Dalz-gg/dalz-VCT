@@ -685,19 +685,22 @@ ICONS = {
     "st_play": (_status("live"), GREEN),
     "st_lobby": (_status("live"), YELLOW),
     "st_off": (_status("unknown"), GRAY),
-    **{f"rank_{t}": (_apex_rank(t), c) for t, c in APEX_RANK_COLORS.items()},
     **{f"plat_{k}": (_platform(k), c) for k, c in APEX_PLATFORM_COLORS.items()},
     # 実績カテゴリー（cat_<カテゴリーキー>）。カテゴリーの色で描く
     **{f"cat_{c.key}": (_badge(c.icon), c.color) for c in CATEGORIES},
 }
 
 
+# Apex のランクの絵文字は、実際のランクの画像から作る（economy/emojis.py の URL_EMOJIS）。
+# 画像を取れなかったときだけ、この絵で代わりに登録する
+FALLBACK_ICONS = {f"rank_{t}": (_apex_rank(t), c) for t, c in APEX_RANK_COLORS.items()}
+
 # メダルは絵柄そのものに色が付いているので塗り直さない
 PAINTED = {"medal1", "medal2", "medal3"}
 
 
 def render_icon(key: str) -> bytes:
-    draw, color = ICONS[key]
+    draw, color = ICONS[key] if key in ICONS else FALLBACK_ICONS[key]
     glyph = Image.new("RGBA", (N, N), (0, 0, 0, 0))
     draw(Pen(glyph))
     img = glyph if key in PAINTED else _paint(glyph, color)

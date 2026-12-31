@@ -212,12 +212,42 @@ def test_no_default_emoji_in_apex_screens():
 
 
 def test_apex_icons_render():
-    from economy.emoji_art import ICONS, render_icon
+    from economy.emoji_art import FALLBACK_ICONS, ICONS, render_icon
+    from economy.emojis import URL_EMOJIS
     from cogs import apex_link as cog
-    keys = {*cog.STATUS_ICON.values(), *cog.SERVER_ICON.values(), *cog.RANK_ICON.values(), *cog.PLATFORM_ICON.values(), "server"}
+    keys = {*cog.STATUS_ICON.values(), *cog.SERVER_ICON.values(), *cog.PLATFORM_ICON.values(), "server"}
     for key in keys:
         assert key in ICONS
         assert Image.open(io.BytesIO(render_icon(key))).size == (128, 128)
+    for key in cog.RANK_ICON.values():  # ランクは実際の画像から。取れないときの絵もある
+        assert key in URL_EMOJIS and URL_EMOJIS[key][0].startswith("https://") and key in FALLBACK_ICONS
+        assert key not in ICONS
+        assert Image.open(io.BytesIO(render_icon(key))).size == (128, 128)
+    for tier in ("rookie", "bronze", "silver", "gold", "platinum", "diamond"):
+        assert all(f"rank_{tier}{d}" in URL_EMOJIS for d in (1, 2, 3, 4))
+
+
+def test_rank_icon_prefers_division(monkeypatch):
+    from cogs import apex_link as cog
+    got = {"rank_gold2": "<G2>", "rank_gold": "<G>", "rank_master": "<M>"}
+    monkeypatch.setattr(cog, "e", lambda key: got.get(key, ""))
+    assert cog.rank_icon("Gold", 2) == "<G2>"
+    assert cog.rank_icon("Gold", 3) == "<G>"      # 絵文字がまだ無ければ、数字の無い方
+    assert cog.rank_icon("Gold") == "<G>"
+    assert cog.rank_icon("Master", 1) == "<M>"    # マスターに数字は無い
+    assert cog.rank_icon("Unranked") == ""
+
+
+def test_url_emoji_image_is_square_png():
+    from economy.emojis import _fallback_key, _to_emoji
+    raw = io.BytesIO()
+    img = Image.new("RGBA", (400, 300), (0, 0, 0, 0))
+    img.paste((255, 0, 0, 255), (50, 20, 350, 280))
+    img.save(raw, "PNG")
+    out = Image.open(io.BytesIO(_to_emoji(raw.getvalue())))
+    assert out.size == (128, 128) and out.format == "PNG"
+    assert _fallback_key("rank_gold2") == "rank_gold" and _fallback_key("rank_predator") == "rank_predator"
+    assert _fallback_key("unknown1") is None
 
 
 def test_random_data_and_embeds():
