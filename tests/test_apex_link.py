@@ -391,3 +391,70 @@ def test_panel_has_site_button():
         assert "UID" in cog_mod.panel_embed().description
 
     asyncio.run(main())
+
+
+# ---------- 戦績の記録 ----------
+def hist(at, rp, level=100, kills=None, rank="Gold", div=2, legend="Wraith", uid="1"):
+    return {"at": at, "rank_score": rp, "level": level, "kills": kills, "damage": None, "rank_name": rank,
+            "rank_div": div, "legend": legend, "uid": uid}
+
+
+def test_parse_player_trackers():
+    raw = raw_player()
+    assert AX.parse_player(raw)["kills"] is None
+    raw["total"] = {"kills": {"name": "BR Kills", "value": 1234}, "damage": {"value": "-1"}}
+    d = AX.parse_player(raw)
+    assert d["kills"] == 1234 and d["damage"] is None
+
+
+def test_history_changes_and_summary():
+    rows = [hist(0, 7000, kills=10), hist(100, 7045, kills=13), hist(200, 7045, level=101, kills=13),
+            hist(300, 6990, kills=12), hist(400, 7600, rank="Platinum", div=4, kills=20)]
+    changes = AX.history_changes(rows)
+    assert [c["rp"] for c in changes] == [610, -55, 0, 45]  # 新しい順
+    assert changes[0]["rank_move"] == 1 and changes[0]["rank_after"] == "プラチナ 4"
+    assert changes[1]["kills"] is None  # トラッカーが減ったら分からない扱い
+    assert changes[2]["level"] == 1 and changes[3]["kills"] == 3
+    sm = AX.period_summary(rows, 150)
+    assert sm["rp"] == 7600 - 7045 and sm["count"] == 3 and sm["peak"] == 7600
+    inside = AX.period_summary([hist(0, 9000), hist(200, 1000), hist(300, 1100)], 100, inside=True)
+    assert inside["rp"] == 100  # スプリットの始めのリセットは含めない
+    assert AX.period_summary(rows, 999) is None and AX.period_summary([], 0) is None
+    assert AX.rp_points(rows, 150) == [(150, 7045), (200, 7045), (300, 6990), (400, 7600)]
+
+
+def test_history_db_and_stats_embed(tmp_path):
+    setup_db(tmp_path)
+    from cogs import apex_link as cog_mod
+
+    async def main():
+        d = AX.parse_player(raw_player(rp=7000))
+        assert await AX.add_history(U1, d, 1000)
+        assert not await AX.add_history(U1, d, 1600)  # 変わっていなければ足さない
+        assert await AX.add_history(U1, AX.parse_player(raw_player(rp=7050)), 2200)
+        rows = await AX.get_history(U1, 1500)
+        assert [r["rank_score"] for r in rows] == [7000, 7050]  # 1500 より前の最後の 1 行も入る
+        assert await AX.add_history(U1, AX.parse_player(raw_player(uid=999, rp=100)), 2800)  # 別のアカウント
+        assert [r["rank_score"] for r in await AX.get_history(U1)] == [100]
+        await AX.delete_history(U1)
+        assert await AX.get_history(U1) == []
+
+        viewer = types.SimpleNamespace(mention="<@1>", id=U1)
+        link = {"player": "p", "platform": "PC", "data": AX.parse_player(raw_player(rp=7050)), "fetched_at": 2200}
+        history = [hist(1000, 7000), hist(2200, 7050)]
+        em = cog_mod.stats_embed(viewer, link, 2300, history, split_start=500)
+        assert not em.fields and "前回の変化" in em.description and "+50 RP" in em.description
+        assert "今スプリット" in em.description and "レベル **312**" in em.description
+        rec = cog_mod.records_embed(viewer, history)
+        assert not rec.fields and "+50 RP" in rec.description
+
+    asyncio.run(main())
+
+
+def test_rp_chart_renders():
+    import io
+    from PIL import Image
+    from economy import apex_charts as AC
+    png = AC.render_rp_history([(0, 7000), (40000, 7100), (90000, 6900), (200000, 7500)], 0, 14 * 86400)
+    assert Image.open(io.BytesIO(png)).size == (900, 480)
+    assert Image.open(io.BytesIO(AC.render_rp_history([], 0, 100))).size == (900, 480)
