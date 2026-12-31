@@ -304,11 +304,11 @@ def predator_embed(current: dict | None, history: dict | None, season: dict | No
     if season:
         split_start = season["split_at"] if season["split"] >= 2 and season["split_at"] else season["start"]
         floor = AI.master_floor(history, _jst_date(split_start))
-    lines = [f"## {e('rank_predator')}プレデターのボーダー", ""]
+    lines = [f"# {e('rank_predator')}プレデターボーダー"]
     for row in predator_rows(current, history):
         value = f"{e('rank_master')}**+{max(0, row['rp'] - floor):,} RP**" if floor else f"**{row['rp']:,} RP**"
-        count = f"（{row['masters']:,}人）" if row["masters"] else ""
-        lines.append(f"{e(PLATFORM_ICON[row['code']])}**{AI.PLATFORM_NAMES[row['code']]}**　{value}{count}")
+        count = f" ({row['masters']:,}人)" if row["masters"] else ""
+        lines += ["", f"{e(PLATFORM_ICON[row['code']])}**{AI.PLATFORM_NAMES[row['code']]}**", f"\u3000\u3000{value}{count}"]
     updated = [p["updated"] for p in (current or {}).values() if p.get("updated")]
     if updated:
         lines += ["", f"-# 更新 <t:{max(updated)}:R>"]
