@@ -376,10 +376,8 @@ def loadout_embeds(load: dict, images: dict) -> list[discord.Embed]:
         f"{e('crosshair')}**{w2.ja}**",
         f"{e('map')}**{stage.ja}**",
     ]), color=COLOR)
-    if images.get(legend):
-        head.set_thumbnail(url=images[legend])
     embeds = [head]
-    for item in (w1, w2, stage):
+    for item in (legend, w1, w2, stage):  # レジェンドも武器・マップと同じく、画像つきのカード
         em = discord.Embed(description=f"-# {item.ja}", color=COLOR)
         if images.get(item):
             em.set_image(url=images[item])
@@ -545,7 +543,7 @@ class ApexBoardView(discord.ui.View):
         maps = interaction.client.get_cog("ApexMapCog")
         if maps is None:
             return await interaction.response.send_message(f"{e('cross')}マップを今は出せません。", ephemeral=True)
-        await maps.send_maps(interaction, "both", ephemeral=True)
+        await maps.send_schedule(interaction)
 
     @discord.ui.button(label="プレデター", style=discord.ButtonStyle.secondary, custom_id="apex_board:predator", row=1)
     async def predator_btn(self, interaction: discord.Interaction, button: discord.ui.Button):

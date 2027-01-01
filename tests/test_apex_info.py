@@ -265,7 +265,8 @@ def test_random_data_and_embeds():
     em = cog.pick_embed("legend", AR.LEGENDS[0], "attachment://pick.jpg")
     assert not em.fields and em.image.url == "attachment://pick.jpg" and AR.LEGENDS[0].en not in em.description
     embeds = cog.loadout_embeds(load, {p: "attachment://x.png" for p in [load["legend"], *load["weapons"], load["map"]]})
-    assert len(embeds) == 4 and embeds[0].thumbnail.url and all(e.image.url for e in embeds[1:])
+    assert len(embeds) == 5 and not embeds[0].thumbnail.url and all(e.image.url for e in embeds[1:])
+    assert load["legend"].ja in embeds[1].description  # レジェンドも画像つきのカード
     menu = cog.random_menu_embed().description
     assert "下のボタンで、ランダムに選ぶものを決めてください。" in menu and "みんな" not in menu
 

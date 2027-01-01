@@ -11,6 +11,7 @@ from discord import app_commands
 from discord.ext import commands, tasks
 from PIL import Image, ImageEnhance
 
+from economy import apex_maps as AM
 from economy.emojis import e
 
 MAP_API_URL = "https://api.apexlegendsstatus.com/maprotation"
@@ -122,6 +123,12 @@ def extract_map_info(data: dict, mode_key: str) -> dict:
     next_name = str(next_map["map"])
     raw_next_start = next_map.get("start")
     next_start_ts = int(raw_next_start) if raw_next_start is not None else end_ts
+    if next_map.get("end") is not None:
+        next_end_ts = int(next_map["end"])
+    elif next_map.get("DurationInMinutes") is not None:
+        next_end_ts = next_start_ts + int(next_map["DurationInMinutes"]) * 60
+    else:
+        next_end_ts = None
 
     asset = current.get("asset")
     return {
@@ -130,6 +137,7 @@ def extract_map_info(data: dict, mode_key: str) -> dict:
         "end_ts": end_ts,
         "next_name": next_name,
         "next_start_ts": next_start_ts,
+        "next_end_ts": next_end_ts,
         "asset": asset if isinstance(asset, str) and asset else None,
     }
 
@@ -203,6 +211,31 @@ def build_map_embed(
     return embed, file_to_send
 
 
+def _ts(ts: int, now: float) -> str:
+    """Discord の時刻（見る人の時間で出る）。24 時間より先なら日付も"""
+    return f"<t:{ts}:t>" if ts - now < 20 * 3600 else f"<t:{ts}:f>"
+
+
+def build_schedule_embed(mode_label: str, info: dict, upcoming: list[dict], now: float) -> discord.Embed:
+    """インフォボードの「マップ」: 今のマップと、このあと 4 つ（3 つ目から先は記録からの予想）"""
+    lines = [
+        f"## {e('map')}{mode_label}",
+        f"### {info['current_name']}",
+        f"{_ts(info['end_ts'], now)} まで（<t:{info['end_ts']}:R>に切り替え）",
+    ]
+    if upcoming:
+        lines += ["", "**このあと**"]
+        for slot in upcoming:
+            mark = "　予想" if slot["predicted"] else ""
+            # 長いもの（ランクなど日をまたぐもの）は、行が長くなりすぎないよう始まりだけ
+            when = (f"<t:{slot['start']}:t> 〜 <t:{slot['end']}:t>" if slot["end"] - now < 20 * 3600
+                    else f"<t:{slot['start']}:f> 〜")
+            lines.append(f"{when}　**{slot['map']}**{mark}")
+    if len(upcoming) < 4:
+        lines += ["", "-# この先は、ローテーションの記録が貯まると出ます"]
+    return discord.Embed(description="\n".join(lines), color=0x2B2D31)
+
+
 # ==========================================
 # 🗺️ Apex Map Cog
 # ==========================================
@@ -212,6 +245,7 @@ class ApexMapCog(commands.Cog):
         self.api_key = os.environ.get("APEX_API_KEY")
         self.session: aiohttp.ClientSession | None = None
         self.state: dict[str, dict] = load_state()
+        self.history: dict[str, list[dict]] = AM.load()  # 見たローテーションの記録（この先の予想に使う）
 
         self._cache: dict | None = None
         self._cache_wall_time = 0.0
@@ -406,16 +440,71 @@ class ApexMapCog(commands.Cog):
         save_state(self.state)
         return new_message_ids
 
-    # --- 定期監視 ---
-    @tasks.loop(minutes=1)
-    async def map_watcher(self):
-        if not self.state:
-            return
+    def record(self, infos: dict[str, dict]):
+        """今と次のローテーションを記録する（この先の予想に使う）"""
+        changed = False
+        for mode_key, info in infos.items():
+            before = self.history.get(mode_key, [])
+            after = before
+            if info.get("start_ts"):
+                after = AM.add(after, {"map": info["current_name"], "start": info["start_ts"], "end": info["end_ts"]})
+            if info.get("next_end_ts"):
+                after = AM.add(after, {"map": info["next_name"], "start": info["next_start_ts"], "end": info["next_end_ts"]})
+            if after != before:
+                self.history[mode_key] = after
+                changed = True
+        if changed:
+            try:
+                AM.save(self.history)
+            except OSError as err:
+                print(f"[ApexMap] ローテーションの記録を保存できませんでした: {err}")
+
+    def upcoming(self, mode_key: str, info: dict) -> list[dict]:
+        current = {"map": info["current_name"], "start": info["start_ts"] or info["end_ts"], "end": info["end_ts"]}
+        nxt = ({"map": info["next_name"], "start": info["next_start_ts"], "end": info["next_end_ts"]}
+               if info.get("next_end_ts") else None)
+        return AM.upcoming(self.history.get(mode_key, []), current, nxt)
+
+    async def send_schedule(self, interaction: discord.Interaction):
+        """インフォボードの「マップ」ボタン: カジュアル・ランクのカードに、今とこのあと 4 つ（本人だけに見える）"""
+        await interaction.response.defer(ephemeral=True, thinking=True)
         try:
             data = await self.fetch_map_rotation()
             infos = extract_all_modes(data)
+        except RuntimeError as err:
+            return await self._reply_error(interaction, f"{e('cross')}マップ情報の取得に失敗しました（{err}）。")
+        except (aiohttp.ClientError, asyncio.TimeoutError, KeyError, TypeError, ValueError):
+            return await self._reply_error(interaction, f"{e('cross')}APIレスポンスの取得または解析に失敗しました。")
+        self.record(infos)
+        now = time.time()
+        embeds, files = [], []
+        for mode_key, mode_label in DISPLAY_MODES:
+            info = infos[mode_key]
+            embed = build_schedule_embed(mode_label, info, self.upcoming(mode_key, info), now)
+            image_bytes = await self.fetch_enhanced_image(info.get("asset"))
+            if image_bytes is not None:
+                name = f"map_{mode_key}.jpg"
+                files.append(discord.File(io.BytesIO(image_bytes), filename=name))
+                embed.set_image(url=f"attachment://{name}")
+            elif info.get("asset"):
+                embed.set_image(url=info["asset"])
+            embeds.append(embed)
+        await interaction.followup.send(embeds=embeds, files=files, ephemeral=True)
+
+    # --- 定期監視 ---
+    @tasks.loop(minutes=1)
+    async def map_watcher(self):
+        if not self.api_key:
+            return
+        try:
+            data = await self.fetch_map_rotation()  # 5 分は使い回す（切り替わりの直後だけ取り直す）
+            infos = extract_all_modes(data)
         except Exception as err:
-            print(f"[ApexMap] 自動更新の取得に失敗しました: {err}")
+            if self.state:
+                print(f"[ApexMap] 自動更新の取得に失敗しました: {err}")
+            return
+        self.record(infos)  # 固定表示を使っていなくても、予想のために記録する
+        if not self.state:
             return
 
         new_state = build_rotation_state(infos)
