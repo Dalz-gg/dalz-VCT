@@ -198,3 +198,21 @@ def test_test_message_does_not_ping():
     assert content == "<@&555> ABC 配信" and allowed.roles is False
     content, _ = cog_mod.notify_content({"message": "", "role": None}, "ABC")
     assert content is None
+
+
+def test_expired_user_token_message_points_to_env():
+    async def main():
+        server = TestServer(fake_twitch({}, []))
+        await server.start_server()
+        api = TN.TwitchAPI("cid", "", "expired")  # シークレットが読み込まれず、期限切れのトークンで調べたとき
+        api.helix = str(server.make_url("/helix"))
+        try:
+            await api.streams(["test_streamer"])
+            assert False
+        except TN.TwitchError as err:
+            assert "TWITCH_CLIENT_SECRET" in str(err) and ".env" in str(err)
+        finally:
+            await api.close()
+            await server.close()
+
+    asyncio.run(main())

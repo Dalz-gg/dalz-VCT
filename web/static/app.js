@@ -722,14 +722,16 @@ async function twitchPage() {
         el("small", { text: s.live ? `配信中${s.title ? `: ${s.title}` : ""}` : `twitch.tv/${s.login}` })),
       el("span", { class: "status" }, el("span", { class: `dot${s.live ? " on" : ""}` }), s.live ? "配信中" : "オフライン")));
 
-    const keyCard = data.api.ok ? null : el("div", { class: "wide-card" }, el("section", { class: "card cut guard-warn" },
+    // キーは BOT のコードのフォルダの .env から読む（Portainer の「Environment variables」に入れても BOT には届かない）
+    const keyCard = data.api.secret ? null : el("div", { class: "wide-card" }, el("section", { class: "card cut guard-warn" },
       el("div", { class: "card-head" }, icon("alert", "ico lg"),
-        el("div", {}, el("h2", { text: "Twitch のキーが設定されていません" }),
-          el("p", { text: "配信中かを調べるのに、Twitch のアプリのキーが要ります。設定するまで通知は届きません。" }))),
+        el("div", {}, el("h2", { text: "TWITCH_CLIENT_SECRET が読み込まれていません" }),
+          el("p", { text: "配信中かを調べるのに、Twitch のアプリの「クライアントの秘密」が要ります。BOT は .env のファイルからキーを読むので、Portainer の画面の「Environment variables」に入れても届きません。" }))),
       el("ol", { class: "guard-steps" },
-        el("li", { text: "dev.twitch.tv/console にログインし、「アプリケーション」で BOT 用のアプリを開く（無ければ「アプリケーションを登録」）" }),
-        el("li", { text: "「クライアントID」と、「新しい秘密」で出る「クライアントの秘密」を控える" }),
-        el("li", { text: "Portainer で BOT の .env（環境変数）に TWITCH_CLIENT_ID と TWITCH_CLIENT_SECRET として入れ、スタックの「Update the stack」を押す（キーはチャットなどに貼らない）" }))));
+        el("li", { text: "dev.twitch.tv/console →「アプリケーション」→ BOT のアプリの「管理」で、「クライアントID」と「新しい秘密」で出る「クライアントの秘密」を控える" }),
+        el("li", { text: "サーバーの BOT のコードのフォルダにある .env を開き、TWITCH_CLIENT_SECRET=（クライアントの秘密）の 1 行を足して保存する（TWITCH_CLIENT_ID も同じアプリのものにする）" }),
+        el("li", { text: "Portainer の Stacks → BOT のスタック → Editor →「Update the stack」を押す（Restart だけでは .env は読み直されません）" }),
+        el("li", { text: "キーはチャットなどに貼らない" }))));
 
     return [
       ...pageHead("TWITCH // 配信通知", "Twitch通知",
