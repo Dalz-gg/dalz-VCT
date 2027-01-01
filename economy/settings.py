@@ -44,7 +44,7 @@ SETTINGS: dict[str, Setting] = {
     "game_vc_category": Setting("ゲーム募集の専用VCを作るカテゴリ", "category", 1531824727436431459),
     # --- ロール ---
     "event_role": Setting("イベント通知ロール", "role", 1495053704284475612),
-    "twitch_role": Setting("Twitch通知パネルを使えるロール", "role", 1535181159858704404),
+    "twitch_role": Setting("Twitch配信情報の編集パネルを使えるロール", "role", 1535181159858704404),
     "fullparty_role": Setting("フルパ募集でメンションするロール", "role", 1534900505422069790),
     "rank_iron": Setting("ランクロール: アイアン", "role", 1531824725876146195),
     "rank_bronze": Setting("ランクロール: ブロンズ", "role", 1531824725876146194),

@@ -4,7 +4,8 @@
 - BOT が数分ごとに Twitch の API（Helix）で配信中かを調べ、始まったら通知を送り、終わったらその通知を「配信終了」に書き換える
   （cogs/twitch_notify.py）。送った通知は twitch_live に残す。
 - キーは環境変数 TWITCH_CLIENT_ID と TWITCH_CLIENT_SECRET（アプリのトークンを自分で取り直す）。
-  シークレットが無ければ、配信情報の編集パネルで使っている TWITCH_ACCESS_TOKEN で代わりに調べる。
+  シークレットが無ければ、以前の TWITCH_ACCESS_TOKEN で代わりに調べる（残っていれば）。
+- 配信情報の編集パネル（cogs/twitch.py）用の、配信者本人の連携（BroadcasterAPI）もここ。
 - ここは判定・保存・API だけ。テストしやすいように時刻は引数で受け取る。
 """
 from __future__ import annotations
@@ -221,6 +222,149 @@ class TwitchAPI:
                 if u.get("login"):
                     out[u["login"].lower()] = u
         return out
+
+
+# ==========================================
+# 配信者本人の連携（配信情報の編集パネル用）
+# ==========================================
+BROADCAST_SCOPE = "channel:manage:broadcast"
+AUTHORIZE_URL = "https://id.twitch.tv/oauth2/authorize"
+VALIDATE_URL = "https://id.twitch.tv/oauth2/validate"
+
+
+def authorize_url(client_id: str, redirect_uri: str, state: str) -> str:
+    from urllib.parse import urlencode
+    return AUTHORIZE_URL + "?" + urlencode({"client_id": client_id, "redirect_uri": redirect_uri, "response_type": "code",
+                                            "scope": BROADCAST_SCOPE, "state": state, "force_verify": "true"})
+
+
+class BroadcasterAPI:
+    """配信者本人のトークンで、配信のタイトル・カテゴリーを見る・変える（トークンは DB に保存し、切れる前に取り直す）"""
+
+    def __init__(self, api: TwitchAPI):
+        self.api = api
+        self.validate_url = VALIDATE_URL
+        self._locks: dict[str, asyncio.Lock] = {}
+
+    async def _token_request(self, data: dict) -> dict:
+        if not (self.api.client_id and self.api.secret):
+            raise TwitchError("Twitch のキー（TWITCH_CLIENT_ID と TWITCH_CLIENT_SECRET）が設定されていません。")
+        try:
+            async with self.api._session().post(self.api.token_url, data={
+                    "client_id": self.api.client_id, "client_secret": self.api.secret, **data}) as resp:
+                body = await resp.json(content_type=None)
+                if resp.status != 200 or not body.get("access_token"):
+                    raise TwitchError("Twitch の連携が切れました。ダッシュボードの「Twitch通知」で連携し直してください。")
+                return body
+        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
+            raise TwitchError("Twitch につながりませんでした。少し時間をおいて試してください。")
+
+    async def link(self, guild_id, code: str, redirect_uri: str, linked_by, now: float) -> dict:
+        """連携の画面から戻ってきたとき: コードをトークンに換えて保存する"""
+        body = await self._token_request({"code": code, "grant_type": "authorization_code", "redirect_uri": redirect_uri})
+        if BROADCAST_SCOPE not in (body.get("scope") or []):
+            raise TwitchError("配信情報を変える許可がもらえませんでした。もう一度連携してください。")
+        try:
+            async with self.api._session().get(self.validate_url, headers={"Authorization": f"OAuth {body['access_token']}"}) as resp:
+                who = await resp.json(content_type=None)
+        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
+            raise TwitchError("Twitch につながりませんでした。少し時間をおいて試してください。")
+        if not who.get("user_id"):
+            raise TwitchError("Twitch のアカウントを確かめられませんでした。もう一度連携してください。")
+        row = {"user_id": str(who["user_id"]), "login": who.get("login") or "", "name": who.get("login") or "",
+               "access_token": body["access_token"], "refresh_token": body.get("refresh_token") or "",
+               "expires_at": now + int(body.get("expires_in") or 3600), "linked_by": str(linked_by), "linked_at": now}
+        await save_broadcaster(guild_id, row)
+        return row
+
+    async def token(self, guild_id) -> tuple[dict, str]:
+        """(連携の情報, 使えるトークン)。切れそうなら取り直して保存する"""
+        lock = self._locks.setdefault(str(guild_id), asyncio.Lock())
+        async with lock:
+            row = await get_broadcaster(guild_id)
+            if not row:
+                raise TwitchError("配信者の Twitch が連携されていません。ダッシュボードの「Twitch通知」で連携してください。")
+            if time.time() < row["expires_at"] - 300:
+                return row, row["access_token"]
+            body = await self._token_request({"grant_type": "refresh_token", "refresh_token": row["refresh_token"]})
+            row.update(access_token=body["access_token"], refresh_token=body.get("refresh_token") or row["refresh_token"],
+                       expires_at=time.time() + int(body.get("expires_in") or 3600))
+            await save_broadcaster(guild_id, row)
+            return row, row["access_token"]
+
+    async def _call(self, guild_id, method: str, path: str, params=None, json_body=None, retry=True):
+        row, token = await self.token(guild_id)
+        headers = {"Client-Id": self.api.client_id, "Authorization": f"Bearer {token}"}
+        try:
+            async with self.api._session().request(method, f"{self.api.helix}/{path}", params=params, json=json_body,
+                                                  headers=headers) as resp:
+                if resp.status == 401 and retry:
+                    row["expires_at"] = 0  # 取り消された・切れた: 取り直してもう一度
+                    await save_broadcaster(guild_id, row)
+                    return await self._call(guild_id, method, path, params, json_body, retry=False)
+                if resp.status == 204:
+                    return row, {}
+                body = await resp.json(content_type=None)
+                if resp.status != 200:
+                    raise TwitchError(f"Twitch で変更できませんでした（{body.get('message') or resp.status}）。")
+                return row, body
+        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
+            raise TwitchError("Twitch につながりませんでした。少し時間をおいて試してください。")
+
+    async def current(self, guild_id) -> dict:
+        row = await get_broadcaster(guild_id)
+        if not row:
+            raise TwitchError("配信者の Twitch が連携されていません。ダッシュボードの「Twitch通知」で連携してください。")
+        _, body = await self._call(guild_id, "GET", "channels", params={"broadcaster_id": row["user_id"]})
+        return (body.get("data") or [{}])[0]
+
+    async def find_category(self, guild_id, query: str) -> dict | None:
+        _, body = await self._call(guild_id, "GET", "search/categories", params={"query": query, "first": "20"})
+        games = body.get("data") or []
+        exact = [g for g in games if g.get("name", "").lower() == query.strip().lower()]
+        return (exact or games or [None])[0]
+
+    async def update(self, guild_id, title: str, game_id: str | None):
+        row = await get_broadcaster(guild_id)
+        data = {"title": title}
+        if game_id:
+            data["game_id"] = game_id
+        await self._call(guild_id, "PATCH", "channels", params={"broadcaster_id": row["user_id"]}, json_body=data)
+
+
+async def get_broadcaster(guild_id) -> dict | None:
+    db = await edb.EconomyDB._connect()
+    try:
+        async with db.execute("SELECT * FROM twitch_broadcaster WHERE guild_id = ?", (str(guild_id),)) as cur:
+            row = await cur.fetchone()
+            return dict(row) if row else None
+    finally:
+        await db.close()
+
+
+async def save_broadcaster(guild_id, row: dict):
+    db = await edb.EconomyDB._connect()
+    try:
+        await db.execute(
+            "INSERT INTO twitch_broadcaster (guild_id, user_id, login, name, access_token, refresh_token, expires_at, linked_by, linked_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(guild_id) DO UPDATE SET user_id = excluded.user_id, login = excluded.login, "
+            "name = excluded.name, access_token = excluded.access_token, refresh_token = excluded.refresh_token, "
+            "expires_at = excluded.expires_at, linked_by = excluded.linked_by, linked_at = excluded.linked_at",
+            (str(guild_id), row["user_id"], row["login"], row.get("name"), row["access_token"], row["refresh_token"],
+             row["expires_at"], row.get("linked_by"), row.get("linked_at")))
+        await db.commit()
+    finally:
+        await db.close()
+
+
+async def delete_broadcaster(guild_id) -> bool:
+    db = await edb.EconomyDB._connect()
+    try:
+        cur = await db.execute("DELETE FROM twitch_broadcaster WHERE guild_id = ?", (str(guild_id),))
+        await db.commit()
+        return cur.rowcount > 0
+    finally:
+        await db.close()
 
 
 # ==========================================

@@ -746,6 +746,7 @@ async function twitchPage() {
           field("メンションするロール", role, "通知のときに、このロールの人に知らせます")),
         field("通知の文", message, "{name} が配信者の名前になります。空にすると、文なしで埋め込みだけを送ります。"),
         el("div", { class: "actions" }, test))),
+      broadcasterCard(data),
       el("div", { class: "wide-card" }, card("users", "配信者",
         `Twitch のユーザー名か、チャンネルの URL を 1 行に 1 人ずつ書きます（最大 ${data.max} 人）。`,
         names,
@@ -753,6 +754,31 @@ async function twitchPage() {
         el("div", { class: "actions" }, saveBottom))),
     ];
   }
+  // 配信情報の編集パネル（cogs/twitch.py）で使う、配信者本人の Twitch の連携
+  function broadcasterCard(data) {
+    const b = data.broadcaster;
+    const connect = el("a", { class: `btn ${b ? "ghost" : "primary"} cut`, href: `/twitch/connect?guild=${state.guildId}` },
+      icon("link"), b ? "連携し直す" : "Twitch と連携");
+    const unlink = b ? el("button", { class: "btn ghost cut" }, icon("trash"), "解除") : null;
+    if (unlink) unlink.onclick = () => {
+      if (!confirm(`${b.name} の連携を解除しますか？配信情報の編集パネルが使えなくなります。`)) return;
+      busy(unlink, async () => { const res = await api(`/api/guilds/${state.guildId}/twitch/broadcaster`, { method: "DELETE" }); rerender(res); return res; });
+    };
+    const copy = el("button", { class: "btn ghost cut sm" }, icon("list"), "コピー");
+    copy.onclick = async () => { try { await navigator.clipboard.writeText(data.redirect_url); toast("コピーしました。", "check"); } catch { toast("コピーできませんでした。手で選んでコピーしてください。", "alert"); } };
+    return el("div", { class: "wide-card" }, card("edit", "配信情報の編集パネル",
+      "Discord のパネルから、配信のタイトルとカテゴリーを変えられるようにします。配信者本人の Twitch で 1 回だけ連携すれば、あとは BOT が自動で更新し続けます。",
+      el("div", { class: "list-row" }, icon("stream", "ico lg"),
+        el("div", { class: "grow" }, el("b", { text: b ? b.name : "連携していません" }),
+          el("small", { text: b ? `twitch.tv/${b.login}` : "配信者本人が、下のボタンから Twitch にログインして許可してください" })),
+        el("span", { class: "status" }, el("span", { class: `dot${b ? " on" : ""}` }), b ? "連携中" : "未連携")),
+      field("Twitch のアプリに登録する「OAuth のリダイレクト URL」",
+        el("div", { class: "actions" }, el("input", { class: "input", value: data.redirect_url, readonly: true, onclick: (e) => e.target.select() }), copy),
+        "連携する前に、dev.twitch.tv/console のアプリの「管理」で、この URL を「OAuth のリダイレクト URL」に追加して保存してください。"),
+      el("p", { class: "hint", text: "パネルを使えるロールは「BOT設定」→ ロール →「Twitch配信情報の編集パネルを使えるロール」。パネルの設置は、置きたいチャンネルで /setup_twitch_panel（管理者）。" }),
+      el("div", { class: "actions" }, connect, unlink)));
+  }
+
   return twitchView(d);
 }
 
@@ -2008,6 +2034,13 @@ async function start() {
   if (params.get("error")) {
     history.replaceState(null, "", "/");
     setTimeout(() => toast("ログインに失敗しました。もう一度お試しください。", "cross"), 0);
+  }
+  const twitch = { ok: ["配信者の Twitch と連携しました。", "check"], cancel: ["Twitch の連携をやめました。", "alert"],
+    error: ["Twitch と連携できませんでした。Twitch のアプリに「OAuth のリダイレクト URL」を足したか確認して、もう一度お試しください。", "cross"],
+    nokey: ["先に TWITCH_CLIENT_ID と TWITCH_CLIENT_SECRET を .env に入れてください。", "cross"] }[params.get("twitch")];
+  if (twitch) {
+    history.replaceState(null, "", "/" + location.hash);
+    setTimeout(() => toast(...twitch), 0);
   }
   try {
     state.me = await api("/api/me");

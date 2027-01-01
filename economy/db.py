@@ -266,6 +266,18 @@ CREATE TABLE IF NOT EXISTS twitch_settings (
     guild_id TEXT PRIMARY KEY,
     data TEXT NOT NULL
 );
+-- 配信情報の編集パネル（cogs/twitch.py）で使う、配信者本人の Twitch の連携（ダッシュボードで連携。トークンは BOT が自動で取り直す）
+CREATE TABLE IF NOT EXISTS twitch_broadcaster (
+    guild_id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,         -- Twitch のユーザーID（数字）
+    login TEXT NOT NULL,
+    name TEXT,
+    access_token TEXT NOT NULL,    -- 秘密の値（画面やログに出さない）
+    refresh_token TEXT NOT NULL,
+    expires_at REAL NOT NULL,
+    linked_by TEXT,                -- 連携した Discord のユーザーID
+    linked_at REAL
+);
 -- 配信者ごとの今の状態（送った通知のメッセージ。終わったら書き換える）
 CREATE TABLE IF NOT EXISTS twitch_live (
     guild_id TEXT NOT NULL,
