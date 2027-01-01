@@ -46,12 +46,12 @@ def _link_text(text: str) -> str:
 
 def _body(name: str, login: str, title: str | None, game: str | None, people: str | None) -> list[str]:
     """配信者名 → 1 行あけて タイトル（リンク）→ 1 行あけて カテゴリーと視聴者（改行だけ）"""
-    lines = [f"## {discord.utils.escape_markdown(name)}"]
+    lines = [f"## {e('stream')}{discord.utils.escape_markdown(name)}"]
     if title:
         lines += ["", f"**[{_link_text(title)}](https://www.twitch.tv/{login})**"]
     info = []
     if game:
-        info.append(f"カテゴリー：**{discord.utils.escape_markdown(game)}**")
+        info.append(f"{e('gamepad')}カテゴリー：**{discord.utils.escape_markdown(game)}**")
     if people:
         info.append(people)
     if info:
@@ -70,7 +70,7 @@ def live_embed(login: str, stream: dict, user: dict | None, now: float, test: bo
     started = TN.parse_time(stream.get("started_at")) or now
     viewers = stream.get("viewer_count")
     lines = _body(_name(stream, user, login), login, (stream.get("title") or "").strip(), stream.get("game_name"),
-                  f"視聴者：**{int(viewers):,}人**" if viewers is not None else None)
+                  f"{e('users')}視聴者：**{int(viewers):,}人**" if viewers is not None else None)
     if test:
         lines += ["", "-# ダッシュボードからのテスト送信です"]
     embed = discord.Embed(description="\n".join(lines), color=COLOR)
@@ -87,7 +87,7 @@ def live_embed(login: str, stream: dict, user: dict | None, now: float, test: bo
 def ended_embed(login: str, state: dict, user: dict | None, ended_at: float) -> tuple[discord.Embed, discord.File | None]:
     name = (user or {}).get("display_name") or login
     lines = _body(name, login, state.get("title"), state.get("game"),
-                  f"最大視聴者：**{int(state['peak']):,}人**" if state.get("peak") else None)
+                  f"{e('users')}最大視聴者：**{int(state['peak']):,}人**" if state.get("peak") else None)
     embed = discord.Embed(description="\n".join(lines), color=ENDED_COLOR)
     file = _header(embed, login, False)
     if state.get("started_at"):
