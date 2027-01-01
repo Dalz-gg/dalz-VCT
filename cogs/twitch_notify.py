@@ -31,21 +31,28 @@ def _name(stream: dict | None, user: dict | None, login: str) -> str:
     return (stream or {}).get("user_name") or (user or {}).get("display_name") or login
 
 
+def _body(head: str, title: str | None, game: str | None, people: str | None) -> list[str]:
+    """見出し・タイトル・ゲーム・視聴者を、それぞれ 1 行あけて並べる"""
+    lines = [head]
+    if title:
+        lines += ["", f"### {discord.utils.escape_markdown(title)[:200]}"]
+    if game:
+        lines += ["", f"{e('gamepad')}**{discord.utils.escape_markdown(game)}**"]
+    if people:
+        lines += ["", people]
+    return lines
+
+
 def live_embed(login: str, stream: dict, user: dict | None, now: float, test: bool = False) -> discord.Embed:
     name = _name(stream, user, login)
-    started = int(TN.parse_time(stream.get("started_at")) or now)
-    lines = [f"## {e('stream')}{discord.utils.escape_markdown(name)} が配信中"]
-    title = (stream.get("title") or "").strip()
-    if title:
-        lines.append(f"### [{discord.utils.escape_markdown(title)[:200]}](https://www.twitch.tv/{login})")
-    if stream.get("game_name"):
-        lines.append(f"{e('gamepad')}{discord.utils.escape_markdown(stream['game_name'])}")
-    if stream.get("viewer_count") is not None:
-        lines.append(f"{e('users')}視聴者 **{int(stream['viewer_count']):,}人**")
-    lines += ["", f"-# <t:{started}:R>から配信中 ・ 視聴者数は{POLL_MINUTES}分ごとに更新"]
+    started = TN.parse_time(stream.get("started_at")) or now
+    viewers = stream.get("viewer_count")
+    lines = _body(f"## {e('stream')}{discord.utils.escape_markdown(name)} が配信中", (stream.get("title") or "").strip(),
+                  stream.get("game_name"), f"{e('users')}視聴者 **{int(viewers):,}人**" if viewers is not None else None)
     if test:
-        lines.append("-# ダッシュボードからのテスト送信です")
-    embed = discord.Embed(description="\n".join(lines), color=COLOR, url=f"https://www.twitch.tv/{login}")
+        lines += ["", "-# ダッシュボードからのテスト送信です"]
+    embed = discord.Embed(description="\n".join(lines), color=COLOR)
+    embed.set_footer(text=f"配信時間：{TN.duration_text(now - started)}")
     if user and user.get("profile_image_url"):
         embed.set_thumbnail(url=user["profile_image_url"])
     image = TN.preview_url(stream, now)
@@ -56,19 +63,11 @@ def live_embed(login: str, stream: dict, user: dict | None, now: float, test: bo
 
 def ended_embed(login: str, state: dict, user: dict | None, ended_at: float) -> discord.Embed:
     name = (user or {}).get("display_name") or login
-    lines = [f"## {e('stream')}{discord.utils.escape_markdown(name)} の配信は終了しました"]
-    if state.get("title"):
-        lines.append(f"### {discord.utils.escape_markdown(state['title'])[:200]}")
-    if state.get("game"):
-        lines.append(f"{e('gamepad')}{discord.utils.escape_markdown(state['game'])}")
-    if state.get("peak"):
-        lines.append(f"{e('users')}最大視聴者 **{int(state['peak']):,}人**")
-    sub = []
-    if state.get("started_at"):
-        sub.append(f"配信時間 {TN.duration_text(ended_at - state['started_at'])}")
-    sub.append(f"<t:{int(ended_at)}:f> に終了")
-    lines += ["", "-# " + " ・ ".join(sub)]
+    lines = _body(f"## {e('stream')}{discord.utils.escape_markdown(name)} の配信は終了しました", state.get("title"),
+                  state.get("game"), f"{e('users')}最大視聴者 **{int(state['peak']):,}人**" if state.get("peak") else None)
     embed = discord.Embed(description="\n".join(lines), color=ENDED_COLOR)
+    if state.get("started_at"):
+        embed.set_footer(text=f"配信時間：{TN.duration_text(ended_at - state['started_at'])}")
     if user and user.get("profile_image_url"):
         embed.set_thumbnail(url=user["profile_image_url"])
     return embed
@@ -166,9 +165,9 @@ class TwitchNotifyCog(commands.Cog):
             elif action == "update":
                 viewers = stream.get("viewer_count")
                 values = {"seen_at": now, "missed": 0, "viewers": viewers, "peak": max(state.get("peak") or 0, viewers or 0)}
-                if (stream.get("title"), stream.get("game_name"), viewers) != (state.get("title"), state.get("game"), state.get("viewers")):
-                    await self._edit(guild, state, embed=live_embed(login, stream, users.get(login), now), view=watch_view(login, True))
-                    values.update(title=stream.get("title"), game=stream.get("game_name"))
+                # 視聴者数とフッターの配信時間を新しくするため、毎回書き換える
+                await self._edit(guild, state, embed=live_embed(login, stream, users.get(login), now), view=watch_view(login, True))
+                values.update(title=stream.get("title"), game=stream.get("game_name"))
                 await TN.put_state(guild.id, login, **values)
             elif action == "resume":
                 edited = await self._edit(guild, state, embed=live_embed(login, stream, users.get(login), now),

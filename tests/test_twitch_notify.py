@@ -167,21 +167,25 @@ def test_cog_start_update_end_resume(tmp_path, monkeypatch):
         sent = channel.sent[0]
         assert sent["content"] == "<@&555> TestStreamer さんが配信を始めました"
         assert not sent["embed"].fields and "テスト配信" in sent["embed"].description and sent["embed"].image.url
-        assert "視聴者 **120人**" in sent["embed"].description
+        assert "視聴者 **120人**" in sent["embed"].description and "**VALORANT**" in sent["embed"].description
+        assert "-#" not in sent["embed"].description and "](" not in sent["embed"].description  # 小さい文字・リンクなし
+        assert sent["embed"].footer.text == "配信時間：1分"
         assert sent["view"].children[0].url == "https://www.twitch.tv/test_streamer"
         assert [r.id for r in sent["allowed_mentions"].roles] == [555]
 
         await cog.check_guild(guild, settings_, live, users, T0 + 180)
-        assert len(channel.sent) == 1 and not channel.edits  # 同じ配信: 送り直さない
+        assert len(channel.sent) == 1 and len(channel.edits) == 1  # 同じ配信: 送り直さず、書き換える（配信時間）
+        assert channel.edits[0][1]["embed"].footer.text == "配信時間：3分"
         await cog.check_guild(guild, settings_, {"test_streamer": stream(title="新しいタイトル", viewers=340)}, users, T0 + 300)
-        assert len(channel.edits) == 1 and "新しいタイトル" in channel.edits[0][1]["embed"].description
-        assert "視聴者 **340人**" in channel.edits[0][1]["embed"].description
+        assert len(channel.edits) == 2 and "新しいタイトル" in channel.edits[1][1]["embed"].description
+        assert "視聴者 **340人**" in channel.edits[1][1]["embed"].description
 
         await cog.check_guild(guild, settings_, {}, users, T0 + 420)
-        assert len(channel.edits) == 1  # 1 回目はまだ終わらせない
+        assert len(channel.edits) == 2  # 1 回目はまだ終わらせない
         await cog.check_guild(guild, settings_, {}, users, T0 + 540)
         end = channel.edits[-1][1]["embed"].description
-        assert "終了しました" in end and "配信時間 5分" in end and "最大視聴者 **340人**" in end
+        assert "終了しました" in end and "最大視聴者 **340人**" in end
+        assert channel.edits[-1][1]["embed"].footer.text == "配信時間：5分"
         state = (await TN.states(GID))["test_streamer"]
         assert state["ended_at"] == T0 + 300
 
