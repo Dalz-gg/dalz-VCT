@@ -189,7 +189,10 @@ class TwitchAPI:
                     if resp.status == 401 and attempt == 0 and self.secret:
                         continue  # トークンが切れた: 取り直してもう一度
                     if resp.status == 401:
-                        raise TwitchError("Twitch のキーが正しくないか、期限が切れています。")
+                        if not self.secret:
+                            raise TwitchError("TWITCH_CLIENT_SECRET が BOT に読み込まれていません（代わりに使った TWITCH_ACCESS_TOKEN は期限切れでした）。"
+                                              "コードのフォルダの .env に TWITCH_CLIENT_SECRET を書いて、スタックを Update してください。")
+                        raise TwitchError("Twitch のキーが通りませんでした。TWITCH_CLIENT_ID と TWITCH_CLIENT_SECRET が同じアプリのものか確認してください。")
                     if resp.status == 429:
                         raise TwitchError("Twitch の回数制限に当たりました。少し時間をおいて試してください。")
                     if resp.status != 200:

@@ -101,7 +101,7 @@ Discord サーバー ─┬─ BOT「VCT FAN JP」（このリポジトリ。Pyt
 | --- | --- | --- |
 | **ダッシュボード** | 機能の ON/OFF、荒らし対策のルール、通知・パネルのチャンネル、ショップの商品、メンバーの FP 編集、投票、投稿など（サーバーごと） | 運営者がブラウザで操作。**コードの変更は要らない** |
 | **`economy/config.py`** | XP・FP の量、デイリー（金額・毎朝の更新時刻）、ブラックジャックの上限など（全サーバー共通） | コードを変えて PR → マージ → Restart |
-| **`.env`（環境変数）** | トークン・API キー・URL | 運営者が Portainer で入力 → Update the stack。**AI は値を見ない・聞かない** |
+| **`.env`（環境変数）** | トークン・API キー・URL | 運営者がサーバーの BOT のコードのフォルダ（`BOT_SRC_DIR`）の `.env` を書き換え → Portainer でスタックの Update the stack。Portainer の画面の「Environment variables」は compose の置き換え用（`BOT_SRC_DIR` など）で、BOT には届かない。**AI は値を見ない・聞かない** |
 
 決まり: **ダッシュボードで設定できることは、スラッシュコマンドを作らない**（ダッシュボードに寄せる）。
 
