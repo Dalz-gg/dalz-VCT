@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import time
+from pathlib import Path
 
 import discord
 from discord.ext import commands, tasks
@@ -18,6 +19,14 @@ POLL_MINUTES = 2
 COLOR = 0x9146FF
 ENDED_COLOR = 0x3A3B40
 USER_TTL = 6 * 3600
+IMAGES = Path(__file__).resolve().parent.parent / "data" / "images"
+STATUS_IMAGE = {True: "twitch_online.png", False: "twitch_offline.png"}  # ヘッダーの左の丸い画像（赤: ONLINE / 灰: OFFLINE）
+
+
+def status_file(live: bool) -> discord.File | None:
+    """ヘッダーの画像を添付ファイルにする（無ければ None。画像なしのヘッダーになる）"""
+    path = IMAGES / STATUS_IMAGE[live]
+    return discord.File(path, filename=STATUS_IMAGE[live]) if path.is_file() else None
 
 
 def watch_view(login: str, live: bool) -> discord.ui.View:
@@ -31,46 +40,61 @@ def _name(stream: dict | None, user: dict | None, login: str) -> str:
     return (stream or {}).get("user_name") or (user or {}).get("display_name") or login
 
 
-def _body(head: str, title: str | None, game: str | None, people: str | None) -> list[str]:
-    """見出し・タイトル・ゲーム・視聴者を、それぞれ 1 行あけて並べる"""
-    lines = [head]
+def _link_text(text: str) -> str:
+    return discord.utils.escape_markdown(text).replace("[", "\\[").replace("]", "\\]")[:200]
+
+
+def _body(name: str, login: str, title: str | None, game: str | None, people: str | None) -> list[str]:
+    """配信者名 → 1 行あけて タイトル（リンク）→ 1 行あけて カテゴリーと視聴者（改行だけ）"""
+    lines = [f"## {discord.utils.escape_markdown(name)}"]
     if title:
-        lines += ["", f"### {discord.utils.escape_markdown(title)[:200]}"]
+        lines += ["", f"**[{_link_text(title)}](https://www.twitch.tv/{login})**"]
+    info = []
     if game:
-        lines += ["", f"{e('gamepad')}**{discord.utils.escape_markdown(game)}**"]
+        info.append(f"カテゴリー：**{discord.utils.escape_markdown(game)}**")
     if people:
-        lines += ["", people]
+        info.append(people)
+    if info:
+        lines += [""] + info
     return lines
 
 
-def live_embed(login: str, stream: dict, user: dict | None, now: float, test: bool = False) -> discord.Embed:
-    name = _name(stream, user, login)
+def _header(embed: discord.Embed, login: str, live: bool):
+    file = status_file(live)
+    embed.set_author(name="ONLINE" if live else "OFFLINE", url=f"https://www.twitch.tv/{login}",
+                     icon_url=f"attachment://{file.filename}" if file else None)
+    return file
+
+
+def live_embed(login: str, stream: dict, user: dict | None, now: float, test: bool = False) -> tuple[discord.Embed, discord.File | None]:
     started = TN.parse_time(stream.get("started_at")) or now
     viewers = stream.get("viewer_count")
-    lines = _body(f"## {e('stream')}{discord.utils.escape_markdown(name)} が配信中", (stream.get("title") or "").strip(),
-                  stream.get("game_name"), f"{e('users')}視聴者 **{int(viewers):,}人**" if viewers is not None else None)
+    lines = _body(_name(stream, user, login), login, (stream.get("title") or "").strip(), stream.get("game_name"),
+                  f"視聴者：**{int(viewers):,}人**" if viewers is not None else None)
     if test:
         lines += ["", "-# ダッシュボードからのテスト送信です"]
     embed = discord.Embed(description="\n".join(lines), color=COLOR)
+    file = _header(embed, login, True)
     embed.set_footer(text=f"配信時間：{TN.duration_text(now - started)}")
     if user and user.get("profile_image_url"):
         embed.set_thumbnail(url=user["profile_image_url"])
     image = TN.preview_url(stream, now)
     if image:
         embed.set_image(url=image)
-    return embed
+    return embed, file
 
 
-def ended_embed(login: str, state: dict, user: dict | None, ended_at: float) -> discord.Embed:
+def ended_embed(login: str, state: dict, user: dict | None, ended_at: float) -> tuple[discord.Embed, discord.File | None]:
     name = (user or {}).get("display_name") or login
-    lines = _body(f"## {e('stream')}{discord.utils.escape_markdown(name)} の配信は終了しました", state.get("title"),
-                  state.get("game"), f"{e('users')}最大視聴者 **{int(state['peak']):,}人**" if state.get("peak") else None)
+    lines = _body(name, login, state.get("title"), state.get("game"),
+                  f"最大視聴者：**{int(state['peak']):,}人**" if state.get("peak") else None)
     embed = discord.Embed(description="\n".join(lines), color=ENDED_COLOR)
+    file = _header(embed, login, False)
     if state.get("started_at"):
         embed.set_footer(text=f"配信時間：{TN.duration_text(ended_at - state['started_at'])}")
     if user and user.get("profile_image_url"):
         embed.set_thumbnail(url=user["profile_image_url"])
-    return embed
+    return embed, file
 
 
 def notify_content(settings: dict, name: str, ping: bool = True) -> tuple[str | None, discord.AllowedMentions]:
@@ -160,17 +184,17 @@ class TwitchNotifyCog(commands.Cog):
             elif action == "end":
                 ended = state.get("seen_at") or now
                 user = (await self.users_for([login])).get(login)
-                await self._edit(guild, state, embed=ended_embed(login, state, user, ended), view=watch_view(login, False))
+                await self._edit(guild, state, *ended_embed(login, state, user, ended), view=watch_view(login, False))
                 await TN.put_state(guild.id, login, ended_at=ended, missed=0)
             elif action == "update":
                 viewers = stream.get("viewer_count")
                 values = {"seen_at": now, "missed": 0, "viewers": viewers, "peak": max(state.get("peak") or 0, viewers or 0)}
                 # 視聴者数とフッターの配信時間を新しくするため、毎回書き換える
-                await self._edit(guild, state, embed=live_embed(login, stream, users.get(login), now), view=watch_view(login, True))
+                await self._edit(guild, state, *live_embed(login, stream, users.get(login), now), view=watch_view(login, True))
                 values.update(title=stream.get("title"), game=stream.get("game_name"))
                 await TN.put_state(guild.id, login, **values)
             elif action == "resume":
-                edited = await self._edit(guild, state, embed=live_embed(login, stream, users.get(login), now),
+                edited = await self._edit(guild, state, *live_embed(login, stream, users.get(login), now),
                                           view=watch_view(login, True))
                 if edited:
                     await TN.put_state(guild.id, login, stream_id=stream["id"], ended_at=None, missed=0, seen_at=now,
@@ -187,8 +211,9 @@ class TwitchNotifyCog(commands.Cog):
             return
         content, allowed = notify_content(settings, _name(stream, user, login))
         try:
-            msg = await channel.send(content=content, embed=live_embed(login, stream, user, now),
-                                     view=watch_view(login, True), allowed_mentions=allowed)
+            embed, file = live_embed(login, stream, user, now)
+            msg = await channel.send(content=content, embed=embed, view=watch_view(login, True), allowed_mentions=allowed,
+                                     **({"file": file} if file else {}))
         except discord.HTTPException as err:
             print(f"[Twitch] {guild.id}: 通知を送れませんでした: {err}")
             return
@@ -197,12 +222,13 @@ class TwitchNotifyCog(commands.Cog):
                            missed=0, title=stream.get("title"), game=stream.get("game_name"),
                            viewers=stream.get("viewer_count"), peak=stream.get("viewer_count") or 0)
 
-    async def _edit(self, guild, state, **kwargs) -> bool:
+    async def _edit(self, guild, state, embed, file, **kwargs) -> bool:
+        """通知を書き換える（ヘッダーの画像は毎回付け直す。前の形の通知にも画像が付くように）"""
         channel = guild.get_channel_or_thread(int(state["channel_id"])) if state.get("channel_id") else None
         if channel is None or not state.get("message_id"):
             return False
         try:
-            await channel.get_partial_message(int(state["message_id"])).edit(**kwargs)
+            await channel.get_partial_message(int(state["message_id"])).edit(embed=embed, attachments=[file] if file else [], **kwargs)
             return True
         except discord.HTTPException:
             return False
@@ -223,8 +249,9 @@ class TwitchNotifyCog(commands.Cog):
             "id": "test", "user_name": user.get("display_name"), "title": "（ここに配信のタイトルが入ります）",
             "game_name": "VALORANT", "started_at": None, "thumbnail_url": ""}
         content, allowed = notify_content(settings, _name(stream, user, login), ping=False)
-        await channel.send(content=content, embed=live_embed(login, stream, user, now, test=True),
-                           view=watch_view(login, True), allowed_mentions=allowed)
+        embed, file = live_embed(login, stream, user, now, test=True)
+        await channel.send(content=content, embed=embed, view=watch_view(login, True), allowed_mentions=allowed,
+                           **({"file": file} if file else {}))
         return channel
 
 
