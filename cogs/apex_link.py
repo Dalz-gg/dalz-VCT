@@ -521,11 +521,11 @@ class RandomView(discord.ui.View):
 
 
 class ApexBoardView(discord.ui.View):
-    """Apex インフォボードのボタン（結果は押した人だけに出す）。マップはボードの上のカードで出す"""
+    """Apex インフォボードのボタン（結果は押した人だけに出す）。ボードの上にはランクのマップ、「マップ」ボタンではカジュアルとランク"""
 
     def __init__(self):
         super().__init__(timeout=None)
-        set_emojis(self, season_btn="calendar", predator_btn="rank_predator",
+        set_emojis(self, season_btn="calendar", map_btn="map", predator_btn="rank_predator",
                    dist_btn="chart", servers_btn="server", random_btn="dice")
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
@@ -538,7 +538,15 @@ class ApexBoardView(discord.ui.View):
     async def season_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self.cog(interaction).send_season(interaction, ephemeral=True)
 
-    @discord.ui.button(label="プレデター", style=discord.ButtonStyle.secondary, custom_id="apex_board:predator", row=0)
+    @discord.ui.button(label="マップ", style=discord.ButtonStyle.secondary, custom_id="apex_board:map", row=0)
+    async def map_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        """カジュアルとランクのマップ（/map と同じ形。押した人だけに見える）"""
+        maps = interaction.client.get_cog("ApexMapCog")
+        if maps is None:
+            return await interaction.response.send_message(f"{e('cross')}マップを今は出せません。", ephemeral=True)
+        await maps.send_maps(interaction, "both", ephemeral=True)
+
+    @discord.ui.button(label="プレデター", style=discord.ButtonStyle.secondary, custom_id="apex_board:predator", row=1)
     async def predator_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self.cog(interaction).send_predator(interaction, ephemeral=True)
 
@@ -546,7 +554,7 @@ class ApexBoardView(discord.ui.View):
     async def dist_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self.cog(interaction).send_distribution(interaction, ephemeral=True)
 
-    @discord.ui.button(label="サーバー", style=discord.ButtonStyle.secondary, custom_id="apex_panel:servers", row=1)
+    @discord.ui.button(label="サーバー", style=discord.ButtonStyle.secondary, custom_id="apex_panel:servers", row=2)
     async def servers_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self.cog(interaction).send_servers(interaction, ephemeral=True)
 
