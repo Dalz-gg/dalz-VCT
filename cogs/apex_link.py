@@ -543,7 +543,7 @@ class ApexBoardView(discord.ui.View):
         maps = interaction.client.get_cog("ApexMapCog")
         if maps is None:
             return await interaction.response.send_message(f"{e('cross')}マップを今は出せません。", ephemeral=True)
-        await maps.send_schedule(interaction)
+        await maps.send_maps(interaction, "both", ephemeral=True)
 
     @discord.ui.button(label="プレデター", style=discord.ButtonStyle.secondary, custom_id="apex_board:predator", row=1)
     async def predator_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
