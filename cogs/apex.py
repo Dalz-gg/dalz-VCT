@@ -218,6 +218,7 @@ class ApexMapCog(commands.Cog):
         self._earliest_end_ts: int | None = None
         self._retry_after = 0.0
         self._image_cache: dict[str, bytes] = {}
+        self._board_ranked: tuple | None = None  # インフォボードに出しているランクのマップ（変わったら書き換える）
 
         self._fetch_lock = asyncio.Lock()
         self._image_lock = asyncio.Lock()
@@ -406,16 +407,43 @@ class ApexMapCog(commands.Cog):
         save_state(self.state)
         return new_message_ids
 
+    async def ranked_card(self) -> tuple[discord.Embed, discord.File | None] | None:
+        """Apex インフォボードの上に出す、ランクの今のマップのカード（取れなければ None）"""
+        try:
+            info = extract_map_info(await self.fetch_map_rotation(), "ranked")
+        except Exception as err:
+            print(f"[ApexMap] インフォボードのマップを取れませんでした: {err}")
+            return None
+        image_bytes = await self.fetch_enhanced_image(info.get("asset"))
+        return build_map_embed("ranked", "ランク", info, image_bytes)
+
+    def _has_boards(self) -> bool:
+        sticky = self.bot.get_cog("StickyCog")
+        return any(p["kind"] == "apex_board" for p in (sticky.panels.values() if sticky else []))
+
     # --- 定期監視 ---
     @tasks.loop(minutes=1)
     async def map_watcher(self):
-        if not self.state:
+        if not self.api_key or not (self.state or self._has_boards()):
             return
         try:
             data = await self.fetch_map_rotation()
             infos = extract_all_modes(data)
         except Exception as err:
             print(f"[ApexMap] 自動更新の取得に失敗しました: {err}")
+            return
+
+        # インフォボードのランクのマップ: 切り替わったら、送り直さずに書き換える
+        ranked = (infos["ranked"]["current_name"], infos["ranked"]["end_ts"])
+        if self._board_ranked is not None and ranked != self._board_ranked:
+            link = self.bot.get_cog("ApexLinkCog")
+            if link:
+                try:
+                    await link.refresh_boards()
+                except Exception as err:
+                    print(f"[ApexMap] インフォボードの書き換えに失敗しました: {err}")
+        self._board_ranked = ranked
+        if not self.state:
             return
 
         new_state = build_rotation_state(infos)

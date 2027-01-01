@@ -521,11 +521,11 @@ class RandomView(discord.ui.View):
 
 
 class ApexBoardView(discord.ui.View):
-    """Apex インフォボードのボタン（結果は押した人だけに出す）"""
+    """Apex インフォボードのボタン（結果は押した人だけに出す）。マップはボードの上のカードで出す"""
 
     def __init__(self):
         super().__init__(timeout=None)
-        set_emojis(self, season_btn="calendar", map_btn="map", predator_btn="rank_predator",
+        set_emojis(self, season_btn="calendar", predator_btn="rank_predator",
                    dist_btn="chart", servers_btn="server", random_btn="dice")
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
@@ -538,14 +538,7 @@ class ApexBoardView(discord.ui.View):
     async def season_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self.cog(interaction).send_season(interaction, ephemeral=True)
 
-    @discord.ui.button(label="マップ", style=discord.ButtonStyle.secondary, custom_id="apex_board:map", row=0)
-    async def map_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        maps = interaction.client.get_cog("ApexMapCog")
-        if maps is None:
-            return await interaction.response.send_message(f"{e('cross')}マップを今は出せません。", ephemeral=True)
-        await maps.send_maps(interaction, "both", ephemeral=True)
-
-    @discord.ui.button(label="プレデター", style=discord.ButtonStyle.secondary, custom_id="apex_board:predator", row=1)
+    @discord.ui.button(label="プレデター", style=discord.ButtonStyle.secondary, custom_id="apex_board:predator", row=0)
     async def predator_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self.cog(interaction).send_predator(interaction, ephemeral=True)
 
@@ -553,7 +546,7 @@ class ApexBoardView(discord.ui.View):
     async def dist_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self.cog(interaction).send_distribution(interaction, ephemeral=True)
 
-    @discord.ui.button(label="サーバー", style=discord.ButtonStyle.secondary, custom_id="apex_panel:servers", row=2)
+    @discord.ui.button(label="サーバー", style=discord.ButtonStyle.secondary, custom_id="apex_panel:servers", row=1)
     async def servers_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self.cog(interaction).send_servers(interaction, ephemeral=True)
 
@@ -565,8 +558,8 @@ class ApexBoardView(discord.ui.View):
 @sticky_panel("apex_board", "Apex インフォボード")
 async def build_board(bot, channel):
     cog = bot.get_cog("ApexLinkCog")
-    embed, file = await cog.board() if cog else (board_embed(None), None)
-    return {"embed": embed, "view": ApexBoardView(), **({"file": file} if file else {})}
+    embeds, files = await cog.board() if cog else ([board_embed(None)], [])
+    return {"embeds": embeds, "view": ApexBoardView(), **({"files": files} if files else {})}
 
 
 class OnlineRefreshView(discord.ui.View):
@@ -873,32 +866,46 @@ class ApexLinkCog(commands.Cog):
         except (AI.InfoError, asyncio.TimeoutError):
             return None
 
-    async def board(self) -> tuple[discord.Embed, discord.File | None]:
+    async def board(self) -> tuple[list[discord.Embed], list[discord.File]]:
+        """インフォボードの中身: 上にランクの今のマップのカード（cogs/apex.py）、下にインフォボード"""
+        embeds, files = [], []
+        maps = self.bot.get_cog("ApexMapCog")
+        if maps:
+            card = await self._quiet(maps.ranked_card, 10)
+            if card:
+                embed, file = card
+                embeds.append(embed)
+                if file:
+                    files.append(file)
         season = await self._quiet(self.info.season)
-        file = ref = None
+        ref = None
         if season:
             art = await self._quiet(lambda: self.info.season_art(season))
             if art:
                 ref, file = await self._attach(art, "season")
-        return board_embed(season, ref), file
+                if file:
+                    files.append(file)
+        embeds.append(board_embed(season, ref))
+        return embeds, files
 
-    @tasks.loop(minutes=BOARD_REFRESH_MINUTES)
-    async def board_updater(self):
-        """インフォボードの中身（シーズン名・画像）とボタンの並びを新しくする"""
+    async def refresh_boards(self):
+        """置いてあるインフォボードを、送り直さずに書き換える（マップが変わったとき・定期的に）"""
         sticky = self.bot.get_cog("StickyCog")
         boards = [p for p in (sticky.panels.values() if sticky else []) if p["kind"] == "apex_board" and p.get("message_id")]
-        if not boards:
-            return
         for panel in boards:
             channel = self.bot.get_channel(panel["channel_id"])
             if not channel or not await features.is_on(channel.guild.id, "apex"):
                 continue
-            embed, file = await self.board()  # ファイルは送るたびに作り直す（中身は保存したものを使い回す）
+            embeds, files = await self.board()  # ファイルは送るたびに作り直す（中身は保存したものを使い回す）
             try:
-                await channel.get_partial_message(panel["message_id"]).edit(
-                    embed=embed, view=ApexBoardView(), attachments=[file] if file else [])
+                await channel.get_partial_message(panel["message_id"]).edit(embeds=embeds, view=ApexBoardView(), attachments=files)
             except discord.HTTPException:
                 pass  # 送り直しの途中で消えたなど。次の回に任せる
+
+    @tasks.loop(minutes=BOARD_REFRESH_MINUTES)
+    async def board_updater(self):
+        """インフォボードの中身（シーズン名・画像）とボタンの並びを新しくする"""
+        await self.refresh_boards()
 
     @board_updater.before_loop
     async def _before_board(self):
