@@ -44,6 +44,7 @@ STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
 DISCORD_API = "https://discord.com/api/v10"
 SESSION_COOKIE = "dz_session"
 STATE_COOKIE = "dz_state"
+TWITCH_STATE_COOKIE = "dz_twitch_state"
 SESSION_SECONDS = 30 * 24 * 3600
 SESSIONS_PATH = os.path.join(config.DATA_DIR, "dashboard_sessions.json")  # 再起動してもログインを保つ（Git には入れない）
 NOTIFY_MODES = ("same", "channel", "off")
@@ -152,6 +153,8 @@ class Dashboard:
             web.get("/login", self.login),
             web.get("/callback", self.callback),
             web.get("/logout", self.logout),
+            web.get("/twitch/connect", self.twitch_connect),
+            web.get("/twitch/callback", self.twitch_callback),
             web.get("/icons/{key}.png", self.icon),
             web.get("/font.ttf", self.font),
             web.get("/cards/{key}.png", self.card_image),
@@ -208,6 +211,7 @@ class Dashboard:
             web.get("/api/guilds/{gid}/twitch", self.get_twitch),
             web.put("/api/guilds/{gid}/twitch", self.set_twitch),
             web.post("/api/guilds/{gid}/twitch/test", self.test_twitch),
+            web.delete("/api/guilds/{gid}/twitch/broadcaster", self.unlink_twitch_broadcaster),
             web.get("/api/guilds/{gid}/discord", self.discord_settings),
             web.patch("/api/guilds/{gid}/discord", self.set_discord_settings),
             web.post("/api/guilds/{gid}/discord/image", self.set_discord_image),
@@ -879,7 +883,10 @@ class Dashboard:
             streamers.append({"login": login, "name": user.get("display_name") or login, "icon": user.get("profile_image_url"),
                               "live": live, "title": st.get("title") if live else None,
                               "started_at": st.get("started_at") if live else None})
+        link = await TN.get_broadcaster(guild.id)
+        broadcaster = {"login": link["login"], "name": link.get("name") or link["login"]} if link else None
         return {"settings": settings, "streamers": streamers, "default_message": TN.DEFAULT_MESSAGE,
+                "broadcaster": broadcaster, "redirect_url": f"{self.base_url}/twitch/callback",
                 "max": TN.STREAMERS_MAX, "poll_minutes": 2,
                 "api": {"ok": api.enabled, "secret": bool(api.secret), "error": cog.last_error if cog else None}}
 
@@ -923,6 +930,55 @@ class Dashboard:
         state = "有効" if settings["enabled"] else "無効"
         await self.log(guild, member, "設定", f"Twitch 通知: {state}（配信者 {len(settings['streamers'])}人）")
         return ok(message="Twitch 通知の設定を保存しました。", note=" ".join(notes) or None, **await self._twitch_json(guild))
+
+    def _manager_guild(self, request, gid):
+        """/twitch/… はページなので、ログインと管理の権限をここで確かめる"""
+        user = self.session_user(request)
+        guild = self.bot.get_guild(int(gid)) if str(gid).isdigit() else None
+        member = guild.get_member(int(user["id"])) if guild and user else None
+        if not member or not member.guild_permissions.manage_guild:
+            raise web.HTTPFound("/")
+        return guild, member
+
+    async def twitch_connect(self, request):
+        """配信者本人の Twitch と連携する（Twitch の許可の画面へ）"""
+        guild, _ = self._manager_guild(request, request.query.get("guild", ""))
+        cog = self.bot.get_cog("TwitchManager")
+        if not cog or not (cog.api.client_id and cog.api.secret):
+            raise web.HTTPFound(f"/?twitch=nokey#/{guild.id}/twitch")
+        state = f"{guild.id}.{secrets.token_urlsafe(24)}"
+        response = web.HTTPFound(TN.authorize_url(cog.api.client_id, f"{self.base_url}/twitch/callback", state))
+        self._cookie(response, TWITCH_STATE_COOKIE, state, 600)
+        return response
+
+    async def twitch_callback(self, request):
+        state = request.query.get("state", "")
+        gid = state.split(".", 1)[0]
+        if not state or state != request.cookies.get(TWITCH_STATE_COOKIE):
+            raise web.HTTPFound("/")
+        guild, member = self._manager_guild(request, gid)
+        back = f"#/{guild.id}/twitch"
+        response = None
+        code = request.query.get("code")
+        cog = self.bot.get_cog("TwitchManager")
+        if not code or not cog:
+            response = web.HTTPFound(f"/?twitch=cancel{back}")
+        else:
+            try:
+                row = await cog.broadcaster.link(guild.id, code, f"{self.base_url}/twitch/callback", member.id, time.time())
+                await self.log(guild, member, "設定", f"Twitch の配信者を連携: {row['login']}")
+                response = web.HTTPFound(f"/?twitch=ok{back}")
+            except TN.TwitchError as err:
+                print(f"[Dashboard] Twitch の連携に失敗: {err}")
+                response = web.HTTPFound(f"/?twitch=error{back}")
+        response.del_cookie(TWITCH_STATE_COOKIE, path="/")
+        return response
+
+    async def unlink_twitch_broadcaster(self, request):
+        guild, member = self.member_of(request)
+        if await TN.delete_broadcaster(guild.id):
+            await self.log(guild, member, "設定", "Twitch の配信者の連携を解除")
+        return ok(message="配信者の Twitch の連携を解除しました。", **await self._twitch_json(guild))
 
     async def test_twitch(self, request):
         guild, member = self.member_of(request)

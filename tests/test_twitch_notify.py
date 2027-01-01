@@ -216,3 +216,83 @@ def test_expired_user_token_message_points_to_env():
             await server.close()
 
     asyncio.run(main())
+
+
+# ---------- 配信者本人の連携（配信情報の編集パネル） ----------
+def fake_broadcaster(calls: dict):
+    async def token(request):
+        form = await request.post()
+        calls.setdefault("token", []).append(form.get("grant_type"))
+        if form.get("client_secret") != "secret":
+            return web.json_response({"message": "bad"}, status=403)
+        if form.get("grant_type") == "authorization_code" and form.get("code") == "good":
+            return web.json_response({"access_token": "ua1", "refresh_token": "r1", "expires_in": 14000,
+                                      "scope": ["channel:manage:broadcast"]})
+        if form.get("grant_type") == "refresh_token" and form.get("refresh_token") == "r1":
+            return web.json_response({"access_token": "ua2", "refresh_token": "r2", "expires_in": 14000})
+        return web.json_response({"message": "invalid"}, status=400)
+
+    async def validate(request):
+        return web.json_response({"user_id": "4242", "login": "test_streamer"})
+
+    async def channels(request):
+        if request.headers.get("Authorization") not in ("Bearer ua1", "Bearer ua2"):
+            return web.json_response({}, status=401)
+        assert request.query.get("broadcaster_id") == "4242"
+        if request.method == "PATCH":
+            calls["patch"] = await request.json()
+            return web.Response(status=204)
+        return web.json_response({"data": [{"title": "いまのタイトル", "game_name": "VALORANT"}]})
+
+    async def search(request):
+        return web.json_response({"data": [{"id": "1", "name": "Apex Legends Mobile"}, {"id": "2", "name": "Apex Legends"}]})
+
+    app = web.Application()
+    app.router.add_post("/token", token)
+    app.router.add_get("/validate", validate)
+    app.router.add_route("*", "/helix/channels", channels)
+    app.router.add_get("/helix/search/categories", search)
+    return app
+
+
+def test_broadcaster_link_refresh_and_update(tmp_path):
+    setup_db(tmp_path)
+
+    async def main():
+        calls = {}
+        server = TestServer(fake_broadcaster(calls))
+        await server.start_server()
+        api = TN.TwitchAPI("cid", "secret", "")
+        api.helix, api.token_url = str(server.make_url("/helix")), str(server.make_url("/token"))
+        b = TN.BroadcasterAPI(api)
+        b.validate_url = str(server.make_url("/validate"))
+        try:
+            try:
+                await b.current(GID)
+                assert False
+            except TN.TwitchError as err:
+                assert "連携" in str(err)
+            try:
+                await b.link(GID, "bad", "https://example.invalid/twitch/callback", 1, 100.0)
+                assert False
+            except TN.TwitchError:
+                pass
+            row = await b.link(GID, "good", "https://example.invalid/twitch/callback", 1, 100.0)
+            assert row["user_id"] == "4242" and row["login"] == "test_streamer"
+            # 期限切れ（100 秒 + 14000 秒は過去）→ 取り直してから呼ぶ
+            info = await b.current(GID)
+            assert info["title"] == "いまのタイトル" and calls["token"][-2:] == ["authorization_code", "refresh_token"]
+            saved = await TN.get_broadcaster(GID)
+            assert saved["access_token"] == "ua2" and saved["refresh_token"] == "r2"
+            game = await b.find_category(GID, "apex legends")
+            assert game["id"] == "2"  # 名前が完全に合うものを先に
+            await b.update(GID, "新しいタイトル", game["id"])
+            assert calls["patch"] == {"title": "新しいタイトル", "game_id": "2"}
+            assert await TN.delete_broadcaster(GID) and await TN.get_broadcaster(GID) is None
+            url = TN.authorize_url("cid", "https://example.invalid/twitch/callback", "s")
+            assert "scope=channel%3Amanage%3Abroadcast" in url and "force_verify=true" in url
+        finally:
+            await api.close()
+            await server.close()
+
+    asyncio.run(main())
