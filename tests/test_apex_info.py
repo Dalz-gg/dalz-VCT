@@ -328,8 +328,35 @@ def test_info_board_buttons():
     async def main():
         view = cog.ApexBoardView()
         labels = [c.label for c in view.children]
-        assert labels == ["シーズン", "マップ", "プレデター", "ランク分布", "サーバー", "ランダム"]
+        assert labels == ["シーズン", "プレデター", "ランク分布", "サーバー", "ランダム"]  # マップはボードの上のカード
         assert all(c.style == cog.discord.ButtonStyle.secondary and c.custom_id for c in view.children)
-        assert [c.row for c in view.children] == [0, 0, 1, 1, 2, 2]  # スマホで折り返さないよう 1 段に 2 つ
+        assert [c.row for c in view.children] == [0, 0, 1, 1, 2]  # スマホで折り返さないよう 1 段に 2 つ
+
+    asyncio.run(main())
+
+
+def test_board_has_ranked_map_card_on_top():
+    import types
+    from cogs import apex_link as cog
+
+    async def main():
+        card = (cog.discord.Embed(description="ランクのマップ"), None)
+
+        class FakeMaps:
+            async def ranked_card(self):
+                return card
+
+        class FakeInfo:
+            async def season(self):
+                raise AI.InfoError("x")
+
+        link = cog.ApexLinkCog.__new__(cog.ApexLinkCog)
+        link.bot = types.SimpleNamespace(get_cog=lambda name: FakeMaps() if name == "ApexMapCog" else None)
+        link.info = FakeInfo()
+        embeds, files = await link.board()
+        assert [e.description for e in embeds][0] == "ランクのマップ" and "APEX INFO" in embeds[1].description
+        link.bot = types.SimpleNamespace(get_cog=lambda name: None)  # マップを取れないときはボードだけ
+        embeds, _ = await link.board()
+        assert len(embeds) == 1
 
     asyncio.run(main())
