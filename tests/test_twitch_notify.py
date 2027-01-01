@@ -26,8 +26,8 @@ def setup_db(tmp_path):
     TN.clear_cache()
 
 
-def stream(sid="s1", login="test_streamer", started="2030-01-01T10:00:00Z", title="テスト配信", game="VALORANT"):
-    return {"id": sid, "user_login": login, "user_name": "TestStreamer", "type": "live", "title": title,
+def stream(sid="s1", login="test_streamer", started="2030-01-01T10:00:00Z", title="テスト配信", game="VALORANT", viewers=120):
+    return {"id": sid, "user_login": login, "user_name": "TestStreamer", "type": "live", "title": title, "viewer_count": viewers,
             "game_name": game, "started_at": started,
             "thumbnail_url": "https://example.invalid/live_{width}x{height}.jpg"}
 
@@ -167,19 +167,21 @@ def test_cog_start_update_end_resume(tmp_path, monkeypatch):
         sent = channel.sent[0]
         assert sent["content"] == "<@&555> TestStreamer さんが配信を始めました"
         assert not sent["embed"].fields and "テスト配信" in sent["embed"].description and sent["embed"].image.url
+        assert "視聴者 **120人**" in sent["embed"].description
         assert sent["view"].children[0].url == "https://www.twitch.tv/test_streamer"
         assert [r.id for r in sent["allowed_mentions"].roles] == [555]
 
         await cog.check_guild(guild, settings_, live, users, T0 + 180)
         assert len(channel.sent) == 1 and not channel.edits  # 同じ配信: 送り直さない
-        await cog.check_guild(guild, settings_, {"test_streamer": stream(title="新しいタイトル")}, users, T0 + 300)
+        await cog.check_guild(guild, settings_, {"test_streamer": stream(title="新しいタイトル", viewers=340)}, users, T0 + 300)
         assert len(channel.edits) == 1 and "新しいタイトル" in channel.edits[0][1]["embed"].description
+        assert "視聴者 **340人**" in channel.edits[0][1]["embed"].description
 
         await cog.check_guild(guild, settings_, {}, users, T0 + 420)
         assert len(channel.edits) == 1  # 1 回目はまだ終わらせない
         await cog.check_guild(guild, settings_, {}, users, T0 + 540)
         end = channel.edits[-1][1]["embed"].description
-        assert "終了しました" in end and "配信時間 5分" in end
+        assert "終了しました" in end and "配信時間 5分" in end and "最大視聴者 **340人**" in end
         state = (await TN.states(GID))["test_streamer"]
         assert state["ended_at"] == T0 + 300
 

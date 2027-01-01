@@ -40,7 +40,9 @@ def live_embed(login: str, stream: dict, user: dict | None, now: float, test: bo
         lines.append(f"### [{discord.utils.escape_markdown(title)[:200]}](https://www.twitch.tv/{login})")
     if stream.get("game_name"):
         lines.append(f"{e('gamepad')}{discord.utils.escape_markdown(stream['game_name'])}")
-    lines += ["", f"-# <t:{started}:R>から配信中"]
+    if stream.get("viewer_count") is not None:
+        lines.append(f"{e('users')}視聴者 **{int(stream['viewer_count']):,}人**")
+    lines += ["", f"-# <t:{started}:R>から配信中 ・ 視聴者数は{POLL_MINUTES}分ごとに更新"]
     if test:
         lines.append("-# ダッシュボードからのテスト送信です")
     embed = discord.Embed(description="\n".join(lines), color=COLOR, url=f"https://www.twitch.tv/{login}")
@@ -59,6 +61,8 @@ def ended_embed(login: str, state: dict, user: dict | None, ended_at: float) -> 
         lines.append(f"### {discord.utils.escape_markdown(state['title'])[:200]}")
     if state.get("game"):
         lines.append(f"{e('gamepad')}{discord.utils.escape_markdown(state['game'])}")
+    if state.get("peak"):
+        lines.append(f"{e('users')}最大視聴者 **{int(state['peak']):,}人**")
     sub = []
     if state.get("started_at"):
         sub.append(f"配信時間 {TN.duration_text(ended_at - state['started_at'])}")
@@ -160,8 +164,9 @@ class TwitchNotifyCog(commands.Cog):
                 await self._edit(guild, state, embed=ended_embed(login, state, user, ended), view=watch_view(login, False))
                 await TN.put_state(guild.id, login, ended_at=ended, missed=0)
             elif action == "update":
-                values = {"seen_at": now, "missed": 0}
-                if (stream.get("title"), stream.get("game_name")) != (state.get("title"), state.get("game")):
+                viewers = stream.get("viewer_count")
+                values = {"seen_at": now, "missed": 0, "viewers": viewers, "peak": max(state.get("peak") or 0, viewers or 0)}
+                if (stream.get("title"), stream.get("game_name"), viewers) != (state.get("title"), state.get("game"), state.get("viewers")):
                     await self._edit(guild, state, embed=live_embed(login, stream, users.get(login), now), view=watch_view(login, True))
                     values.update(title=stream.get("title"), game=stream.get("game_name"))
                 await TN.put_state(guild.id, login, **values)
@@ -170,7 +175,9 @@ class TwitchNotifyCog(commands.Cog):
                                           view=watch_view(login, True))
                 if edited:
                     await TN.put_state(guild.id, login, stream_id=stream["id"], ended_at=None, missed=0, seen_at=now,
-                                       title=stream.get("title"), game=stream.get("game_name"))
+                                       title=stream.get("title"), game=stream.get("game_name"),
+                                       viewers=stream.get("viewer_count"),
+                                       peak=max(state.get("peak") or 0, stream.get("viewer_count") or 0))
                 else:
                     await self._start(guild, channel, settings, login, stream, users.get(login), now)
             elif action == "start":
@@ -188,7 +195,8 @@ class TwitchNotifyCog(commands.Cog):
             return
         await TN.put_state(guild.id, login, stream_id=stream["id"], channel_id=str(channel.id), message_id=str(msg.id),
                            started_at=TN.parse_time(stream.get("started_at")) or now, ended_at=None, seen_at=now,
-                           missed=0, title=stream.get("title"), game=stream.get("game_name"))
+                           missed=0, title=stream.get("title"), game=stream.get("game_name"),
+                           viewers=stream.get("viewer_count"), peak=stream.get("viewer_count") or 0)
 
     async def _edit(self, guild, state, **kwargs) -> bool:
         channel = guild.get_channel_or_thread(int(state["channel_id"])) if state.get("channel_id") else None

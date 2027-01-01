@@ -288,6 +288,8 @@ CREATE TABLE IF NOT EXISTS twitch_live (
     started_at REAL,
     ended_at REAL,                 -- 終わったと判断した時刻（配信中は NULL）
     seen_at REAL,                  -- 最後に配信中だと確かめた時刻
+    viewers INTEGER,               -- 最後に調べたときの視聴者数
+    peak INTEGER,                  -- この配信でいちばん多かった視聴者数
     missed INTEGER NOT NULL DEFAULT 0,  -- 配信が見つからなかった回数（続けて見つからなければ終了）
     title TEXT,
     game TEXT,
@@ -451,6 +453,11 @@ class EconomyDB:
             for column, kind in (("personality", "TEXT"), ("games", "TEXT"), ("post_channel_id", "INTEGER"), ("post_message_id", "INTEGER")):
                 if column not in columns:
                     await db.execute(f"ALTER TABLE intros ADD COLUMN {column} {kind}")
+            async with db.execute("PRAGMA table_info(twitch_live)") as cur:
+                columns = {row[1] for row in await cur.fetchall()}
+            for column in ("viewers", "peak"):
+                if column not in columns:
+                    await db.execute(f"ALTER TABLE twitch_live ADD COLUMN {column} INTEGER")
             # 初期FPをまだ受け取っていない人（財布を作っていなかった人）に配る
             async with db.execute("SELECT guild_id, user_id FROM members WHERE wallet = 0") as cur:
                 pending = [(r[0], r[1]) for r in await cur.fetchall()]
